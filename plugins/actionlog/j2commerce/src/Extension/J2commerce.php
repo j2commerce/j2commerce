@@ -21,6 +21,8 @@ use Joomla\CMS\Cache\CacheController;
 use Joomla\CMS\Cache\CacheControllerFactoryInterface;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
+use Joomla\CMS\Mail\Exception\MailDisabledException;
 use Joomla\CMS\Mail\MailerFactoryInterface;
 use Joomla\CMS\Mail\MailHelper;
 use Joomla\CMS\User\UserFactoryAwareTrait;
@@ -327,7 +329,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
             $priority = self::PRIORITY_SUCCESS;
             $langKey  = 'PLG_ACTIONLOG_J2COMMERCE_ORDER_PAYMENT_SUCCESS';
         } else {
-            $priority = self::PRIORITY_ACTION;
+            $priority = self::PRIORITY_SUCCESS;
             $langKey  = 'PLG_ACTIONLOG_J2COMMERCE_ORDER_PAYMENT_NEW';
         }
 
@@ -367,9 +369,10 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
         $oldStatusName = $this->getOrderStatusName($oldStateId);
         $newStatusName = $this->getOrderStatusName($newStateId);
 
+        // Above PRIORITY_ACTION so order transitions are never held back by the storefront-activity throttle.
         $priority = $this->isFailedStatus($newStateId)
             ? self::PRIORITY_WARNING
-            : self::PRIORITY_ACTION;
+            : self::PRIORITY_SUCCESS;
 
         $langKey = 'PLG_ACTIONLOG_J2COMMERCE_ORDER_STATUS_CHANGE';
         $message = $this->buildMessage($langKey, [
@@ -491,7 +494,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
             return;
         }
 
-        $item   = $event->getArgument('subject', new \stdClass());
+        $item   = (object) $event->getArgument('subject', []);
         $isNew  = (bool) $event->getArgument('isNew', false);
         $title  = $this->getAdminItemTitle($item);
         $id     = $this->getAdminItemId($item);
@@ -531,7 +534,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
             return;
         }
 
-        $item  = $event->getArgument('subject', new \stdClass());
+        $item  = (object) $event->getArgument('subject', []);
         $title = $this->getAdminItemTitle($item);
         $id    = $this->getAdminItemId($item);
 
@@ -707,7 +710,9 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
                 'locking'      => false,
                 'lifetime'     => self::NOTIFICATION_THROTTLE_MINUTES,
             ]);
-        } catch (\Exception) {
+        } catch (\Exception $e) {
+            Log::add('Action log notification throttle unavailable (' . $e::class . ').', Log::ERROR, self::EXTENSION);
+
             return null;
         }
     }
@@ -863,11 +868,17 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
             $mailer->setSubject($subject);
             $mailer->setBody($body);
             $mailer->isHtml(false);
+
             if ($mailer->Send() === true) {
                 $throttle?->store('1', $throttleKey);
             }
-        } catch (\Exception) {
-            // Silently ignore mail failures to avoid disrupting user flow
+        } catch (MailDisabledException) {
+            // Site mail is switched off in Global Configuration: nothing to report.
+        } catch (\Exception $e) {
+            // Class only: mailer messages can carry recipient addresses. Never rethrown, so a mail
+            // failure cannot break the request. At Browse/Action level the mark also bounds retries and log lines.
+            Log::add('Action log notification mail failed (' . $e::class . ').', Log::ERROR, self::EXTENSION);
+            $throttle?->store('1', $throttleKey);
         }
     }
 }
