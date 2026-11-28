@@ -17,10 +17,12 @@ namespace J2Commerce\Plugin\Actionlog\J2commerce\Extension;
 // phpcs:enable PSR1.Files.SideEffects
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
+use Joomla\CMS\Cache\CacheController;
+use Joomla\CMS\Cache\CacheControllerFactoryInterface;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
-use Joomla\CMS\Mail\Exception\MailDisabledException;
 use Joomla\CMS\Mail\MailerFactoryInterface;
+use Joomla\CMS\Mail\MailHelper;
 use Joomla\CMS\User\UserFactoryAwareTrait;
 use Joomla\Component\Actionlogs\Administrator\Helper\ActionlogsHelper;
 use Joomla\Component\Actionlogs\Administrator\Plugin\ActionLogPlugin;
@@ -38,6 +40,12 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     /** Characters of export-filter text kept in one audit row. */
     private const MAX_FILTER_DESCRIPTION = 1000;
+
+    /** Ids listed in one publish/unpublish audit row; the rest are counted. */
+    private const MAX_LOGGED_IDS = 50;
+
+    /** Minutes during which repeat notifications for the same event are suppressed. */
+    private const NOTIFICATION_THROTTLE_MINUTES = 5;
 
     private const PRIORITY_BROWSE   = 1;
     private const PRIORITY_ACTION   = 2;
@@ -466,7 +474,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onContentAfterSave(Event $event): void
     {
-        if (!$this->getApplication()->isClient('administrator')) {
+        if (!$this->isAdminOrApiClient()) {
             return;
         }
 
@@ -506,7 +514,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onContentAfterDelete(Event $event): void
     {
-        if (!$this->getApplication()->isClient('administrator')) {
+        if (!$this->isAdminOrApiClient()) {
             return;
         }
 
@@ -540,7 +548,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onContentChangeState(Event $event): void
     {
-        if (!$this->getApplication()->isClient('administrator')) {
+        if (!$this->isAdminOrApiClient()) {
             return;
         }
 
@@ -557,7 +565,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
             return;
         }
 
-        $pks   = (array) $event->getArgument('subject', []);
+        $pks   = array_unique(array_filter(array_map('intval', (array) $event->getArgument('subject', []))));
         $value = (int) $event->getArgument('value', 0);
         $count = \count($pks);
 
@@ -572,7 +580,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
         $message = $this->buildMessage($langKey, [
             'type'  => Text::_('PLG_ACTIONLOG_J2COMMERCE_TYPE_' . $typeKey),
             'count' => $count,
-            'ids'   => implode(', ', $pks),
+            'ids'   => $this->describeIds($pks),
         ]);
 
         $this->addLog([$message], $langKey, self::EXTENSION, $this->getUserId());
@@ -669,6 +677,41 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
             : $description;
     }
 
+    private function isAdminOrApiClient(): bool
+    {
+        $app = $this->getApplication();
+
+        return $app->isClient('administrator') || $app->isClient('api');
+    }
+
+    private function describeIds(array $pks): string
+    {
+        $listed = implode(', ', \array_slice($pks, 0, self::MAX_LOGGED_IDS));
+        $rest   = \count($pks) - self::MAX_LOGGED_IDS;
+
+        return $rest > 0 ? $listed . ' ' . Text::sprintf('PLG_ACTIONLOG_J2COMMERCE_IDS_MORE', $rest) : $listed;
+    }
+
+    /** Browse/Action notifications can fire on storefront activity, so only those are throttled. */
+    private function getThrottleCache(int $priority): ?CacheController
+    {
+        if ($priority > self::PRIORITY_ACTION) {
+            return null;
+        }
+
+        try {
+            return Factory::getContainer()->get(CacheControllerFactoryInterface::class)->createCacheController('output', [
+                'defaultgroup' => 'plg_actionlog_j2commerce',
+                'caching'      => true,
+                'storage'      => 'file',
+                'locking'      => false,
+                'lifetime'     => self::NOTIFICATION_THROTTLE_MINUTES,
+            ]);
+        } catch (\Exception) {
+            return null;
+        }
+    }
+
     private function getUserId(): int
     {
         $identity = $this->getApplication()->getIdentity();
@@ -755,6 +798,14 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
             return;
         }
 
+        // Keyed per acting user so storefront (guest) traffic never holds back a staff member's notification.
+        $throttle    = $this->getThrottleCache($priority);
+        $throttleKey = $langKey . '.' . $this->getUserId();
+
+        if ($throttle !== null && $throttle->get($throttleKey) !== false) {
+            return;
+        }
+
         $usergroups = $this->params->get('notification_usergroups', []);
 
         if (empty($usergroups)) {
@@ -788,7 +839,9 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
             return;
         }
 
-        if (empty($emails)) {
+        $emails = array_values(array_filter($emails, [MailHelper::class, 'isEmailAddress']));
+
+        if ($emails === []) {
             return;
         }
 
@@ -804,18 +857,17 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
         $subject = Text::sprintf('PLG_ACTIONLOG_J2COMMERCE_EMAIL_SUBJECT', $app->get('sitename', 'J2Commerce'));
         $body    = Text::sprintf('PLG_ACTIONLOG_J2COMMERCE_EMAIL_BODY', $readableMessage, $app->get('sitename', 'J2Commerce'));
 
-        foreach ($emails as $email) {
-            try {
-                $mailer = Factory::getContainer()->get(MailerFactoryInterface::class)->createMailer();
-                $mailer->addRecipient($email);
-                $mailer->setSubject($subject);
-                $mailer->setBody($body);
-                $mailer->isHtml(false);
-                $mailer->Send();
-            } catch (MailDisabledException|\Exception) {
-                // Silently ignore mail failures to avoid disrupting user flow
-                continue;
+        try {
+            $mailer = Factory::getContainer()->get(MailerFactoryInterface::class)->createMailer();
+            $mailer->addBcc($emails);
+            $mailer->setSubject($subject);
+            $mailer->setBody($body);
+            $mailer->isHtml(false);
+            if ($mailer->Send() === true) {
+                $throttle?->store('1', $throttleKey);
             }
+        } catch (\Exception) {
+            // Silently ignore mail failures to avoid disrupting user flow
         }
     }
 }
