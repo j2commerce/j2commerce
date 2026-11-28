@@ -804,6 +804,22 @@ class OrderController extends FormController
         return $this->checkAjaxAccess($action, 'j2commerce.editorders');
     }
 
+    /** The order-edit gate plus the dedicated action for a task that moves money through a gateway. */
+    private function checkOrderMoneyAccess(string $action): bool
+    {
+        if (!$this->checkOrderEditAccess()) {
+            return false;
+        }
+
+        if (!J2CommerceHelper::canAccess($action)) {
+            $this->sendJson(['success' => false, 'message' => Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN')]);
+
+            return false;
+        }
+
+        return true;
+    }
+
     /** CSRF + the j2commerce.vieworders gate for read-only order AJAX endpoints. */
     private function checkOrderViewAccess(): bool
     {
@@ -1610,7 +1626,7 @@ class OrderController extends FormController
      */
     public function ajaxRefundOrderPayment(): void
     {
-        if (!$this->checkOrderEditAccess()) {
+        if (!$this->checkOrderMoneyAccess('j2commerce.refundpayment')) {
             return;
         }
 
@@ -1726,7 +1742,7 @@ class OrderController extends FormController
      */
     public function ajaxChargeOrderBalance(): void
     {
-        if (!$this->checkOrderEditAccess()) {
+        if (!$this->checkOrderMoneyAccess('j2commerce.chargepayment')) {
             return;
         }
 
@@ -2047,13 +2063,7 @@ class OrderController extends FormController
 
     private function recordLedgerEntry(bool $refund): void
     {
-        if (!$this->checkOrderEditAccess()) {
-            return;
-        }
-
-        if (!J2CommerceHelper::canAccess('j2commerce.recordpayment')) {
-            $this->sendJson(['success' => false, 'message' => Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN')]);
-
+        if (!$this->checkOrderMoneyAccess('j2commerce.recordpayment')) {
             return;
         }
 

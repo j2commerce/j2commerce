@@ -13,6 +13,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Controller;
 \defined('_JEXEC') or die;
 
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Controller\AdminController;
 use Joomla\CMS\Router\Route;
 use Joomla\CMS\Session\Session;
@@ -20,6 +21,9 @@ use Joomla\CMS\Session\Session;
 class AppsController extends AdminController
 {
     use ExtensionCheckinTrait;
+    use WriteAccessTrait;
+
+    protected string $writeAction = 'j2commerce.editsetup';
 
     protected $text_prefix = 'COM_J2COMMERCE';
 
@@ -38,7 +42,8 @@ class AppsController extends AdminController
 
             $this->setMessage(Text::_('COM_J2COMMERCE_APPS_CACHE_REFRESHED'));
         } catch (\Exception $e) {
-            $this->setMessage(Text::_('COM_J2COMMERCE_APPS_CACHE_REFRESH_FAILED') . ': ' . $e->getMessage(), 'error');
+            Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+            $this->setMessage(Text::_('COM_J2COMMERCE_APPS_CACHE_REFRESH_FAILED'), 'error');
         }
 
         $this->setRedirect(Route::_('index.php?option=com_j2commerce&view=apps', false));

@@ -171,13 +171,14 @@ class ProductController extends FormController
         }
 
         // Check if product already exists for this article
-        $db    = Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
-        $query = $db->getQuery(true)
+        $db     = Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
+        $source = 'com_content';
+        $query  = $db->getQuery(true)
             ->select($db->quoteName('j2commerce_product_id'))
             ->from($db->quoteName('#__j2commerce_products'))
             ->where($db->quoteName('product_source') . ' = :source')
             ->where($db->quoteName('product_source_id') . ' = :sourceId')
-            ->bind(':source', 'com_content')
+            ->bind(':source', $source)
             ->bind(':sourceId', $articleId, ParameterType::INTEGER);
         $db->setQuery($query);
         $existingProductId = (int) $db->loadResult();
@@ -193,7 +194,7 @@ class ProductController extends FormController
 
         // Get article data
         $query = $db->getQuery(true)
-            ->select($db->quoteName(['id', 'title', 'alias']))
+            ->select($db->quoteName(['id', 'title', 'alias', 'created_by']))
             ->from($db->quoteName('#__content'))
             ->where($db->quoteName('id') . ' = :id')
             ->bind(':id', $articleId, ParameterType::INTEGER);
@@ -204,6 +205,19 @@ class ProductController extends FormController
             $this->sendJson([
                 'success' => false,
                 'message' => Text::_('COM_J2COMMERCE_ERROR_ARTICLE_NOT_FOUND'),
+            ]);
+            return;
+        }
+
+        // A product bound to an article becomes that article's storefront product page, so it takes the article's edit right too.
+        $asset = 'com_content.article.' . $articleId;
+
+        if (!$user->authorise('core.edit', $asset)
+            && !($user->authorise('core.edit.own', $asset) && (int) $article->created_by === (int) $user->id)
+        ) {
+            $this->sendJson([
+                'success' => false,
+                'message' => Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'),
             ]);
             return;
         }
@@ -282,9 +296,10 @@ class ProductController extends FormController
                 'message'    => Text::_('COM_J2COMMERCE_PRODUCT_CREATED_SUCCESS'),
             ]);
         } catch (\Exception $e) {
+            Log::add('createFromArticle for article ' . $articleId . ': ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
             $this->sendJson([
                 'success' => false,
-                'message' => Text::sprintf('COM_J2COMMERCE_ERROR_CREATING_PRODUCT', $e->getMessage()),
+                'message' => Text::_('COM_J2COMMERCE_ERR_GENERIC'),
             ]);
         }
     }

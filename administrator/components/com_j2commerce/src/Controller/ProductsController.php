@@ -48,6 +48,11 @@ class ProductsController extends AdminController
 
     protected string $writeAction = 'j2commerce.editproducts';
 
+    protected function readAction(): ?string
+    {
+        return 'j2commerce.viewproducts';
+    }
+
     protected function readTasks(): array
     {
         return [

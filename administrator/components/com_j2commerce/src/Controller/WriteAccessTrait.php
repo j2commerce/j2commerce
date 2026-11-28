@@ -48,17 +48,24 @@ trait WriteAccessTrait
         return ['display'];
     }
 
+    /** Action the read tasks require; null leaves them to the dispatcher's core.manage gate. */
+    protected function readAction(): ?string
+    {
+        return null;
+    }
+
     public function execute($task)
     {
         $resolved = $this->taskMap[strtolower((string) $task)] ?? ($this->taskMap['__default'] ?? null);
 
         // A null resolution is an unknown task; let parent::execute() raise its own 404.
-        if (
-            $resolved !== null
-            && !\in_array($resolved, $this->readTasks(), true)
-            && !J2CommerceHelper::canAccess($this->writeAction)
-        ) {
-            throw new NotAllowed(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'), 403);
+        if ($resolved !== null) {
+            $isRead   = \in_array($resolved, $this->readTasks(), true);
+            $required = $isRead ? $this->readAction() : $this->writeAction;
+
+            if ($required !== null && !J2CommerceHelper::canAccess($required)) {
+                throw new NotAllowed(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'), 403);
+            }
         }
 
         return parent::execute($task);

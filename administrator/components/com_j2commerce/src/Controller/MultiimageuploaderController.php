@@ -14,6 +14,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Controller;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\ConfigHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ImageProcessorHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\UploadHelper;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
@@ -110,6 +111,12 @@ class MultiimageuploaderController extends BaseController
             return;
         }
 
+        // File mode serves the product downloadable-files tab only, so it carries that surface's action.
+        if ($fileMode === 1 && !J2CommerceHelper::canAccess('j2commerce.editproducts')) {
+            $this->sendJson(false, 'Not authorized');
+            return;
+        }
+
         if (($error = $this->validateUploadedFile($file, $fileMode)) !== null) {
             $this->sendJson(false, $error);
             return;
@@ -150,7 +157,8 @@ class MultiimageuploaderController extends BaseController
 
         $extension = strtolower(File::getExt($file['name']));
         $safeName  = File::makeSafe($file['name']);
-        $baseName  = File::stripExt($safeName);
+        // No dot may survive in the stored name: a web server types a file by every recognised segment, not only the last.
+        $baseName  = str_replace('.', '_', File::stripExt($safeName));
         $fileName  = $baseName . '_' . UploadHelper::randomToken() . '.' . $extension;
         $filePath  = $uploadPath . '/' . $fileName;
 
@@ -615,19 +623,45 @@ class MultiimageuploaderController extends BaseController
             return 'Upload failed';
         }
 
+        $mime = '';
+
         if (\function_exists('finfo_open')) {
             $finfo = @finfo_open(FILEINFO_MIME_TYPE);
             if ($finfo !== false) {
-                $mime = (string) @finfo_file($finfo, $tmpName);
+                $mime = strtolower((string) @finfo_file($finfo, $tmpName));
                 @finfo_close($finfo);
-
-                if ($mime !== '' && \in_array(strtolower($mime), self::DANGEROUS_MIME_TYPES, true)) {
-                    return \sprintf("File content type '%s' is not allowed", $mime);
-                }
             }
         }
 
+        if ($mime !== '' && \in_array($mime, self::DANGEROUS_MIME_TYPES, true)) {
+            return \sprintf("File content type '%s' is not allowed", $mime);
+        }
+
+        // File mode turns off the PHP-tag content scans and stores into a web-served folder, so a
+        // file a browser could render as a page (HTML, SVG, any XML) is refused here instead.
+        if ($fileMode === 1 && $this->startsWithMarkup($tmpName)) {
+            return 'Markup files (HTML, SVG or XML such as .xmp and .dae) cannot be uploaded directly; upload them inside a .zip archive';
+        }
+
         return null;
+    }
+
+    /**
+     * Browsers render a file as HTML or XML only when its first non-blank character is '<': an XML
+     * document always opens with one, and content sniffing reads only the leading bytes. Stripping
+     * byte-order marks, whitespace and NUL bytes first covers UTF-16/32 with or without a BOM.
+     */
+    private function startsWithMarkup(string $tmpName): bool
+    {
+        $head = @file_get_contents($tmpName, false, null, 0, 4096);
+
+        if (!\is_string($head)) {
+            return true;
+        }
+
+        $head = preg_replace('/^(?:\xEF\xBB\xBF|\x00\x00\xFE\xFF|\xFF\xFE\x00\x00|\xFE\xFF|\xFF\xFE)/', '', $head) ?? $head;
+
+        return str_starts_with(ltrim($head, " \t\n\r\f\v\0"), '<');
     }
 
     /** CSRF, authentication and authorisation, each checked independently. */

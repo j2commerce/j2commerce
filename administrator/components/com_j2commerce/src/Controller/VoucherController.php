@@ -21,6 +21,7 @@ use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Controller\FormController;
 use Joomla\CMS\Plugin\PluginHelper;
 use Joomla\CMS\Router\Route;
+use Joomla\Database\Exception\ExecutionFailureException;
 use Joomla\Event\Event;
 
 /**
@@ -110,6 +111,14 @@ class VoucherController extends FormController
             $this->logBalanceAdjustment($id, $adjustmentType, $adjustmentType === 'correction' ? $amount : $result['amount'], $reason, $result['balance']);
             $this->setRedirect($url, Text::sprintf('COM_J2COMMERCE_VOUCHER_BALANCE_ADJUSTED', CurrencyHelper::format($result['balance'])));
         } catch (\InvalidArgumentException | \RuntimeException $e) {
+            // The model's own messages are translated; a driver failure (also a RuntimeException) is logged instead.
+            if ($e instanceof ExecutionFailureException) {
+                Log::add('Voucher balance adjustment failed for voucher ' . $id . ': ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
+                $this->setRedirect($url, Text::_('COM_J2COMMERCE_VOUCHER_ADJUSTMENT_FAILED'), 'error');
+
+                return;
+            }
+
             $this->setRedirect($url, $e->getMessage(), 'error');
         } catch (\Throwable $e) {
             Log::add('Voucher balance adjustment failed for voucher ' . $id . ': ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');

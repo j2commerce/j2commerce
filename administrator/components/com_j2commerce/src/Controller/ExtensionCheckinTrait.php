@@ -16,6 +16,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Controller;
 
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\Session\Session;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Database\ParameterType;
@@ -48,7 +49,8 @@ trait ExtensionCheckinTrait
 
                 $this->setMessage(Text::plural('COM_J2COMMERCE_N_ITEMS_CHECKED_IN', \count($cid)));
             } catch (\Exception $e) {
-                $this->setMessage($e->getMessage(), 'error');
+                Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                $this->setMessage(Text::_('COM_J2COMMERCE_ERR_GENERIC'), 'error');
             }
         }
 

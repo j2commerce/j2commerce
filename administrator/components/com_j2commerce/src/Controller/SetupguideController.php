@@ -14,6 +14,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Controller;
 
 \defined('_JEXEC') or die;
 
+use J2Commerce\Component\J2commerce\Administrator\SetupGuide\Checks\AbstractMenuItemCheck;
 use J2Commerce\Component\J2commerce\Administrator\SetupGuide\SetupGuideHelper;
 use Joomla\CMS\Application\ApplicationHelper;
 use Joomla\CMS\Factory;
@@ -125,13 +126,13 @@ class SetupguideController extends BaseController
 
         try {
             match ($action) {
-                'enable_plugin'          => $this->handleEnablePlugin($params['folder'] ?? '', $params['element'] ?? ''),
-                'create_menu_item'       => $this->handleCreateMenuItem($params['link'] ?? '', $params['title'] ?? ''),
-                'publish_menu_item'      => $this->handlePublishMenuItem((int) ($params['menuItemId'] ?? 0)),
-                'save_param'             => $this->handleSaveParam($params['param_name'] ?? '', $params['param_value'] ?? ''),
-                'create_scheduled_task'  => $this->handleCreateScheduledTask(),
-                'enable_scheduled_task'  => $this->handleEnableScheduledTask((int) ($params['taskId'] ?? 0)),
-                default                  => throw new \InvalidArgumentException('Unknown action: ' . $action),
+                'enable_plugin'         => $this->handleEnablePlugin($params['folder'] ?? '', $params['element'] ?? ''),
+                'create_menu_item'      => $this->handleCreateMenuItem((string) ($params['link'] ?? '')),
+                'publish_menu_item'     => $this->handlePublishMenuItem((int) ($params['menuItemId'] ?? 0)),
+                'save_param'            => $this->handleSaveParam($params['param_name'] ?? '', $params['param_value'] ?? ''),
+                'create_scheduled_task' => $this->handleCreateScheduledTask(),
+                'enable_scheduled_task' => $this->handleEnableScheduledTask((int) ($params['taskId'] ?? 0)),
+                default                 => throw new \InvalidArgumentException('Unknown action: ' . $action),
             };
 
             $this->jsonSuccess(null, Text::_('JLIB_APPLICATION_SAVE_SUCCESS'));
@@ -234,10 +235,16 @@ class SetupguideController extends BaseController
         Factory::getCache()->clean('_system');
     }
 
-    private function handleCreateMenuItem(string $link, string $title): void
+    private function handleCreateMenuItem(string $link): void
     {
-        if ($link === '' || $title === '') {
-            throw new \InvalidArgumentException('Menu item link and title are required');
+        $title = $this->offeredMenuTitle($link);
+
+        if ($title === null) {
+            throw new \InvalidArgumentException('Menu item link is not one the setup guide offers');
+        }
+
+        if (!$this->app->getIdentity()->authorise('core.create', 'com_menus')) {
+            throw new \RuntimeException('Not permitted to create menu items');
         }
 
         $db = $this->getDb();
@@ -308,6 +315,22 @@ class SetupguideController extends BaseController
 
         $table = Table::getInstance('Menu');
         $table->rebuild();
+    }
+
+    /** The title of the menu check offering exactly this com_j2commerce link, or null when none does. */
+    private function offeredMenuTitle(string $link): ?string
+    {
+        if (!str_starts_with($link, self::MENU_LINK_EXACT . '&')) {
+            return null;
+        }
+
+        foreach (SetupGuideHelper::getChecks() as $check) {
+            if ($check instanceof AbstractMenuItemCheck && ($defaults = $check->getMenuItemDefaults())['link'] === $link) {
+                return $defaults['title'];
+            }
+        }
+
+        return null;
     }
 
     private function handleSaveParam(string $paramName, string $paramValue): void

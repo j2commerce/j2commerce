@@ -24,6 +24,14 @@ use Joomla\CMS\Router\Route;
 class ReportsController extends AdminController
 {
     use ExtensionCheckinTrait;
+    use WriteAccessTrait;
+
+    protected string $writeAction = 'j2commerce.editsetup';
+
+    protected function readTasks(): array
+    {
+        return ['display', 'view'];
+    }
 
     /**
      * The prefix to use with controller messages.

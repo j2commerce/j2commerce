@@ -266,8 +266,10 @@ class HtmlView extends BaseHtmlView
                 $this->refundableAmount = OrderTransactionHelper::getRefundable($orderPk);
                 $this->balanceDueAmount = max(0.0, $orderTotalDisplay - max(0.0, OrderTransactionHelper::getNetPaid($orderPk)));
 
-                $this->canRefundPayment = $this->refundableAmount > $threshold && $paymentType !== '' && $paymentType !== 'none';
+                $this->canRefundPayment = $this->refundableAmount > $threshold && $paymentType !== '' && $paymentType !== 'none'
+                    && J2CommerceHelper::canAccess('j2commerce.refundpayment');
                 $this->canChargeBalance = $this->balanceDueAmount > $threshold
+                    && J2CommerceHelper::canAccess('j2commerce.chargepayment')
                     && $model->getSupplementalCapability($this->item) === 'token_charge'
                     && $model->resolveStoredPaymentProfile((int) ($this->item->user_id ?? 0), $paymentType) !== null;
 

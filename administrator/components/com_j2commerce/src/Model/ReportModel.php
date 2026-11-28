@@ -272,6 +272,14 @@ class ReportModel extends AdminModel
         return true;
     }
 
+    /** saveorder() and reorder() test each loaded row here; keep them on this model's own j2commerce plugin rows. */
+    protected function canEditState($record)
+    {
+        return ($record->type ?? '') === 'plugin'
+            && ($record->folder ?? '') === 'j2commerce'
+            && parent::canEditState($record);
+    }
+
     /**
      * A protected method to get a set of ordering conditions.
      *
