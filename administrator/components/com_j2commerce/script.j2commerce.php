@@ -54,6 +54,7 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
 
     /** Params flag: the asset rules have been settled once, so no later update re-seeds them. */
     private const DEFAULT_ACL_FLAG = 'default_acl_seeded';
+    private const API_ACL_FLAG     = 'api_acl_migrated';
 
     /** First release where checkout registration follows allow_registration alone (#2580). */
     private const REGISTRATION_SETTING_SPLIT_VERSION = '6.6.4';
@@ -67,9 +68,6 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
 
     /** Installed component version read in preflight, before the update overwrites manifest_cache. */
     private string $previousVersion = '';
-
-    /** Whether the installed access.xml declared core.api, read in preflight before the update replaces it. */
-    private bool $apiActionDeclared = false;
 
     // InstallerScriptTrait declares these as typed properties of its own. Redeclaring one here
     // with a different default is an incompatible trait composition and fatals at class load,
@@ -158,10 +156,7 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
         // before Joomla attempts schema updates on non-existent tables.
         if ($route === 'update') {
             $this->repairMissingTables($adapter);
-            $this->previousVersion   = $this->readInstalledVersion();
-            $accessFile              = JPATH_ADMINISTRATOR . '/components/com_j2commerce/access.xml';
-            $this->apiActionDeclared = is_file($accessFile)
-                && str_contains((string) file_get_contents($accessFile), 'name="core.api"');
+            $this->previousVersion = $this->readInstalledVersion();
         }
 
         if ($route === 'install') {
@@ -875,8 +870,12 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
 
         $this->seedCustomAclActions();
 
-        if ($route === 'update' && !$this->apiActionDeclared) {
-            $this->repairApiPermission();
+        try {
+            $this->migrateApiPermission($route);
+        } catch (\Throwable $e) {
+            // The flag stays unset, so the API keeps core.manage as its floor until the next update.
+            $this->debugLog('migrateApiPermission failed (see the j2commerce log)');
+            Log::add('migrateApiPermission failed: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
         }
 
         $this->seedQueueKey();
@@ -1447,25 +1446,83 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
     }
 
     /**
-     * Copy core.manage to core.api on the component asset when core.api is absent.
+     * Carry the component's core.manage rule into core.api once, on Joomla 6.2.1 or newer.
      *
-     * Joomla 6.2.1 made core.api the Web Services permission and its upgrade SQL copies
-     * core.manage across once. Saving this component's Options before core.api was declared
-     * in access.xml dropped the copied rule, so the same copy is repeated here, once: postflight
-     * calls this only on the update from a release whose access.xml lacked core.api, because a
-     * later Options save that leaves core.api inherited also drops the key, and re-copying
-     * then would undo the merchant's choice. A fresh install keeps core's default, where
-     * core.api is inherited from the root asset.
-     * DELETE WHEN: $minimumJoomla is 6.2.1 or newer and the oldest supported upgrade source
-     * already declares core.api in access.xml.
+     * Joomla 6.2.1 made core.api the Web Services permission, and its upgrade SQL copies
+     * core.manage across only where an asset has no core.api key. A Permissions save made
+     * while access.xml declares core.api stores the key once any group has an explicit
+     * core.api value, so the component asset can reach 6.2.1 without the copy, and a
+     * core.manage deny set for the component would then not apply to the API. Except on a
+     * fresh install, this copies core.manage when core.api holds no rule, as Joomla's upgrade
+     * SQL does, and otherwise adds each explicit core.manage deny (never an allow) that
+     * core.api does not set for that group. A fresh install keeps core's default, where
+     * core.api is inherited from the root asset. The API floor stays core.manage until
+     * API_ACL_FLAG is recorded, whichever order Joomla and J2Commerce are upgraded in.
+     * The flag lives in #__extensions.custom_data rather than params: the Options form binds
+     * params from posted data, so a flag there could be set by anyone who can save Options.
+     * DELETE WHEN: $minimumJoomla is 6.2.1 or newer and every supported upgrade source
+     * records API_ACL_FLAG.
      */
-    private function repairApiPermission(): void
+    private function migrateApiPermission(string $route): void
     {
         if (version_compare(JVERSION, '6.2.1-dev', '<')) {
             return;
         }
 
-        $db    = Factory::getContainer()->get(DatabaseInterface::class);
+        $db      = Factory::getContainer()->get(DatabaseInterface::class);
+        $element = 'com_j2commerce';
+        $type    = 'component';
+        $query   = $db->getQuery(true)
+            ->select([$db->quoteName('extension_id'), $db->quoteName('custom_data')])
+            ->from($db->quoteName('#__extensions'))
+            ->where($db->quoteName('element') . ' = :element')
+            ->where($db->quoteName('type') . ' = :type')
+            ->bind(':element', $element)
+            ->bind(':type', $type);
+        $extension = $db->setQuery($query)->loadObject();
+
+        if (!$extension) {
+            return;
+        }
+
+        $storedData = (string) $extension->custom_data;
+        $data       = json_decode($storedData, true);
+        $data       = \is_array($data) ? $data : [];
+
+        if ((int) ($data[self::API_ACL_FLAG] ?? 0) === 1) {
+            return;
+        }
+
+        // A lost compare leaves the flag unset, so the next update carries the rule again.
+        if ($route !== 'install' && !$this->carryManageRuleToApi($db)) {
+            $this->debugLog('ACL: component rules changed while carrying core.manage to core.api — flag left unset');
+
+            return;
+        }
+
+        $data[self::API_ACL_FLAG] = 1;
+        $newData                  = json_encode($data);
+        $extensionId              = (int) $extension->extension_id;
+
+        $update = $db->getQuery(true)
+            ->update($db->quoteName('#__extensions'))
+            ->set($db->quoteName('custom_data') . ' = :data')
+            ->where($db->quoteName('extension_id') . ' = :id')
+            ->where('CAST(' . $db->quoteName('custom_data') . ' AS BINARY) = :expected')
+            ->bind(':data', $newData)
+            ->bind(':expected', $storedData)
+            ->bind(':id', $extensionId, ParameterType::INTEGER);
+
+        $db->setQuery($update)->execute();
+
+        if ($db->getAffectedRows() === 0) {
+            $this->debugLog('ACL: extension custom_data changed before ' . self::API_ACL_FLAG . ' was recorded — flag left unset');
+        }
+    }
+
+    /** False only when a Permissions save landed between the read and the write. */
+    private function carryManageRuleToApi(DatabaseInterface $db): bool
+    {
         $name  = 'com_j2commerce';
         $query = $db->getQuery(true)
             ->select([$db->quoteName('id'), $db->quoteName('rules')])
@@ -1475,17 +1532,35 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
         $asset = $db->setQuery($query)->loadObject();
 
         if (!$asset) {
-            return;
+            return true;
         }
 
         $storedRules = (string) $asset->rules;
         $rules       = json_decode($storedRules, true);
 
-        if (!\is_array($rules) || !\array_key_exists('core.manage', $rules) || \array_key_exists('core.api', $rules)) {
-            return;
+        if (!\is_array($rules) || !\is_array($rules['core.manage'] ?? null)) {
+            return true;
         }
 
-        $rules['core.api'] = $rules['core.manage'];
+        $api     = \is_array($rules['core.api'] ?? null) ? $rules['core.api'] : null;
+        $changed = $api === null;
+
+        if ($changed) {
+            $api = $rules['core.manage'];
+        } else {
+            foreach ($rules['core.manage'] as $group => $value) {
+                if ((int) $value === 0 && !\array_key_exists($group, $api)) {
+                    $api[$group] = 0;
+                    $changed     = true;
+                }
+            }
+        }
+
+        if (!$changed || $api === []) {
+            return true;
+        }
+
+        $rules['core.api'] = $api;
         $newRules          = json_encode($rules, JSON_FORCE_OBJECT);
         $assetId           = (int) $asset->id;
 
@@ -1501,10 +1576,14 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
 
         $db->setQuery($update)->execute();
 
-        if ($db->getAffectedRows() > 0) {
-            Access::clearStatics();
-            $this->debugLog('ACL: copied core.manage to core.api on the component asset');
+        if ($db->getAffectedRows() === 0) {
+            return false;
         }
+
+        Access::clearStatics();
+        $this->debugLog('ACL: carried core.manage to core.api on the component asset');
+
+        return true;
     }
 
     /** A lost compare here is harmless: the rules are written, and the next update re-reads them. */

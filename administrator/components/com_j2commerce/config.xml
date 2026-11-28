@@ -683,6 +683,15 @@
                 filter="integer"
             />
 
+            <!-- Set by script.j2commerce.php once the default ACL rules are settled, so a
+                 later reset of every permission is not re-seeded on the next update. -->
+            <field
+                name="default_acl_seeded"
+                type="hidden"
+                default="0"
+                filter="integer"
+            />
+
             <!-- Setup guide dismissals (and the timezone confirmation), written by
                  SetupguideController::dismiss(). Declared so an Options save keeps them. -->
             <field

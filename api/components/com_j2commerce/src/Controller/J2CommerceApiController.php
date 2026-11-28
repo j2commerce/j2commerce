@@ -17,6 +17,7 @@ namespace J2Commerce\Component\J2commerce\Api\Controller;
 use J2Commerce\Component\J2commerce\Administrator\Exception\UserFacingException;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use Joomla\CMS\Access\Exception\NotAllowed;
+use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\MVC\Controller\ApiController;
 use Joomla\CMS\MVC\Controller\Exception\Save;
 
@@ -197,10 +198,18 @@ abstract class J2CommerceApiController extends ApiController
      * Joomla 6.2.1 replaced core.manage with core.api for Web Services and seeds core.api only
      * from that release on; below it no group holds core.api, so core.manage stays the floor.
      * The -dev suffix also counts 6.2.1 pre-releases, which already carry the change.
-     * DELETE WHEN: script.j2commerce.php $minimumJoomla is 6.2.1 or newer.
+     * core.manage also stays the floor until the installer has carried the component's
+     * core.manage rule into core.api (api_acl_migrated in the extension's custom_data, which
+     * the Options form cannot write), so a core.manage deny keeps applying when Joomla
+     * reaches 6.2.1 before J2Commerce is updated on it.
+     * DELETE WHEN: script.j2commerce.php $minimumJoomla is 6.2.1 or newer and every supported
+     * upgrade source records api_acl_migrated.
      */
     public static function apiAccessAction(): string
     {
-        return version_compare(JVERSION, '6.2.1-dev', '>=') ? 'core.api' : 'core.manage';
+        $data     = json_decode((string) ComponentHelper::getComponent('com_j2commerce')->custom_data, true);
+        $migrated = \is_array($data) && (int) ($data['api_acl_migrated'] ?? 0) === 1;
+
+        return $migrated && version_compare(JVERSION, '6.2.1-dev', '>=') ? 'core.api' : 'core.manage';
     }
 }
