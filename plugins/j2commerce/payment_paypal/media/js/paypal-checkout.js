@@ -26,6 +26,20 @@
      * PHP notice ahead of the payload must not read as a failed payment. Recovers the
      * JSON object from whatever precedes it; returns null when there is none.
      */
+    // Mirrors the same data contract the checkout template's generic payment-submit
+    // handler reads (default.php) — required only when the box is actually shown.
+    const isTermsSatisfied = () => {
+        const confirmEl = document.querySelector('.j2commerce-checkout-confirm');
+
+        if (!confirmEl || confirmEl.dataset.showTerms !== '1' || confirmEl.dataset.termsDisplayType !== 'checkbox') {
+            return true;
+        }
+
+        const tosBox = document.getElementById('tos_check');
+
+        return !!(tosBox && tosBox.checked);
+    };
+
     const parseJsonResponse = (text) => {
         try {
             return JSON.parse(text);
@@ -187,6 +201,18 @@
                         console.error('[PayPal] Button error:', err);
                         const msg = err?.message || (typeof err === 'string' ? err : Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_TRY_AGAIN'));
                         showError(Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_ERROR').replace('%s', () => msg));
+                    },
+
+                    // Called before createOrder/createSubscription — the SDK's own hook for
+                    // blocking the flow (the popup/iframe) from starting at all.
+                    onClick: (data, actions) => {
+                        if (!isTermsSatisfied()) {
+                            debugLog('onClick: blocked — terms not accepted');
+                            showError(Joomla.Text._('COM_J2COMMERCE_CHECKOUT_ERROR_AGREE_TERMS'));
+                            return actions.reject();
+                        }
+
+                        return actions.resolve();
                     }
                 };
 
@@ -200,6 +226,7 @@
                                 order_id: orderId,
                                 currency: currency,
                                 amount: amount,
+                                tos_check: document.getElementById('tos_check')?.checked ? '1' : '0',
                                 [csrfToken]: '1'
                             };
 
@@ -280,6 +307,7 @@
                                 order_id: orderId,
                                 currency: currency,
                                 amount: amount,
+                                tos_check: document.getElementById('tos_check')?.checked ? '1' : '0',
                                 [csrfToken]: '1'
                             };
 

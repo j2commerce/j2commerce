@@ -2856,8 +2856,18 @@ class CheckoutController extends BaseController
 
         $input['order_id'] = $sessionOrderId;
 
-        // The wallet buttons do not pass through confirmPayment(); the same re-payment rule applies
-        // before the gateway is called. Capture is checked by the plugin, ahead of its own capture call.
+        // The wallet button does not pass through confirmPayment(); its tos_check gate
+        // (see confirmPayment()) applies here too, before the PayPal order is created.
+        $params = J2CommerceHelper::config();
+
+        if ((int) $params->get('show_terms', 0) === 1 && (string) $params->get('terms_display_type', 'link') === 'checkbox') {
+            if (($input['tos_check'] ?? null) !== '1') {
+                $this->jsonResponse(['success' => false, 'error' => Text::_('COM_J2COMMERCE_CHECKOUT_ERROR_AGREE_TERMS')]);
+            }
+        }
+
+        // Same re-payment rule confirmPayment() applies. Capture is checked by the plugin,
+        // ahead of its own capture call.
         $order = RedemptionHelper::loadOrder($sessionOrderId);
 
         if ($order && ($refusal = RedemptionHelper::blocksRepayment($order)) !== null) {
