@@ -132,7 +132,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onAfterAddToCart(Event $event): void
     {
-        if (!$this->params->get('log_cart_events', 1)) {
+        if (!$this->params->get('log_cart_events', 0)) {
             return;
         }
 
@@ -154,7 +154,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onAfterRemoveFromCart(Event $event): void
     {
-        if (!$this->params->get('log_cart_events', 1)) {
+        if (!$this->params->get('log_cart_events', 0)) {
             return;
         }
 
@@ -174,7 +174,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onAfterUpdateCartQuantity(Event $event): void
     {
-        if (!$this->params->get('log_cart_events', 1)) {
+        if (!$this->params->get('log_cart_events', 0)) {
             return;
         }
 
@@ -196,7 +196,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onAfterClearCart(Event $event): void
     {
-        if (!$this->params->get('log_cart_events', 1)) {
+        if (!$this->params->get('log_cart_events', 0)) {
             return;
         }
 
