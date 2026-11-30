@@ -494,13 +494,29 @@ final class DownloadHelper
     /**
      * Serialises the read-merge-write of the per-file rules: two uploads landing together
      * would otherwise each write "recorded + itself" and the later one drop the other's name.
-     * A lock that cannot be taken still lets the write run, since a rule written is better than none.
+     * A blocking file lock in the site's temp folder serialises every writer on this host (it
+     * has no timeout); the database lock taken after it covers writers on other web nodes.
+     * Both are always taken in that order, so the two cannot deadlock against each other.
      */
     private static function withRulesLock(callable $write): void
     {
-        $db   = Factory::getContainer()->get(DatabaseInterface::class);
-        $name = 'j2c' . substr(md5(JPATH_SITE . '.' . $db->getPrefix()), 0, 8) . ':downloadrules';
-        $held = false;
+        $db    = Factory::getContainer()->get(DatabaseInterface::class);
+        $scope = substr(md5(JPATH_SITE . '.' . $db->getPrefix()), 0, 8);
+        $name  = 'j2c' . $scope . ':downloadrules';
+        $held  = false;
+
+        try {
+            $tmp = (string) Factory::getApplication()->get('tmp_path', '');
+        } catch (\Throwable) {
+            $tmp = '';
+        }
+
+        $tmp  = rtrim($tmp !== '' && is_dir($tmp) ? $tmp : sys_get_temp_dir(), '/\\');
+        $file = @fopen($tmp . '/j2c' . $scope . '-downloadrules.lock', 'c');
+
+        if ($file === false || !flock($file, LOCK_EX)) {
+            Log::add('Download rule file lock failed: ' . $tmp, Log::WARNING, 'com_j2commerce');
+        }
 
         try {
             $query = $db->getQuery(true)->select('GET_LOCK(:name, 10)')->bind(':name', $name);
@@ -518,6 +534,11 @@ final class DownloadHelper
                 } catch (\Throwable $e) {
                     Log::add('Download rule lock release failed: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
                 }
+            }
+
+            if (\is_resource($file)) {
+                flock($file, LOCK_UN);
+                fclose($file);
             }
         }
     }

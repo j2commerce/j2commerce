@@ -180,6 +180,8 @@ class AclSeedHelper
                 continue;
             }
 
+            $grantedNow = [];
+
             foreach ($pending as $action) {
                 // null = nothing set anywhere in the group's path. false = an explicit
                 // deny an administrator entered; honour it rather than overwrite it.
@@ -189,15 +191,17 @@ class AclSeedHelper
 
                 $source = self::ACTION_SEED_SOURCE[$action] ?? null;
 
-                // A source granted earlier in this same pass is not stored yet, so Access cannot see it.
+                // A source granted earlier in this same pass is not stored yet, so Access cannot see it;
+                // only that grant counts, never a stored allow that Access resolves as denied.
                 if ($source !== null
-                    && ($rules[$source][(string) $groupId] ?? null) !== 1
+                    && !isset($grantedNow[$source])
                     && Access::checkGroup($groupId, $source, 'com_j2commerce') !== true
                 ) {
                     continue;
                 }
 
                 $rules[$action][(string) $groupId] = 1;
+                $grantedNow[$action]               = true;
                 $granted++;
             }
         }
