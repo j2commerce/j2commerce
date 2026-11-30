@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace J2Commerce\Component\J2commerce\Administrator\Controller;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\ConfigHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\DownloadHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ImageProcessorHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\UploadHelper;
@@ -146,6 +147,18 @@ class MultiimageuploaderController extends BaseController
         $directory       = $this->sanitizePath($input->getString('path', 'images'));
         $uploadPath      = JPATH_ROOT . '/' . $directory;
 
+        // Confine the nearest existing ancestor before creating anything, then the created folder itself.
+        $existing = $uploadPath;
+
+        while (!is_dir($existing) && \dirname($existing) !== $existing) {
+            $existing = \dirname($existing);
+        }
+
+        if (!$this->isPathWithinRoot($existing)) {
+            $this->sendJson(false, 'Access denied');
+            return;
+        }
+
         if (!is_dir($uploadPath)) {
             Folder::create($uploadPath);
         }
@@ -199,6 +212,11 @@ class MultiimageuploaderController extends BaseController
 
         $relativePath = $directory . '/' . $fileName;
         $siteRoot     = Uri::root();
+
+        // A downloadable file gets the same direct-access deny a product save writes, from the moment it lands.
+        if ($fileMode === 1) {
+            DownloadHelper::protectStoredFiles([$relativePath]);
+        }
 
         $result = [
             'name'      => $fileName,
@@ -648,20 +666,46 @@ class MultiimageuploaderController extends BaseController
 
     /**
      * Browsers render a file as HTML or XML only when its first non-blank character is '<': an XML
-     * document always opens with one, and content sniffing reads only the leading bytes. Stripping
-     * byte-order marks, whitespace and NUL bytes first covers UTF-16/32 with or without a BOM.
+     * document always opens with one. Skipping a byte-order mark, then whitespace and NUL bytes to
+     * the first other byte however far in, covers UTF-16/32 with or without a BOM.
      */
     private function startsWithMarkup(string $tmpName): bool
     {
-        $head = @file_get_contents($tmpName, false, null, 0, 4096);
+        $handle = @fopen($tmpName, 'rb');
 
-        if (!\is_string($head)) {
+        if ($handle === false) {
             return true;
         }
 
-        $head = preg_replace('/^(?:\xEF\xBB\xBF|\x00\x00\xFE\xFF|\xFF\xFE\x00\x00|\xFE\xFF|\xFF\xFE)/', '', $head) ?? $head;
+        try {
+            $chunk = fread($handle, 8192);
 
-        return str_starts_with(ltrim($head, " \t\n\r\f\v\0"), '<');
+            if (!\is_string($chunk)) {
+                return true;
+            }
+
+            $chunk = preg_replace('/^(?:\x00\x00\xFE\xFF|\xFF\xFE\x00\x00|\xEF\xBB\xBF|\xFE\xFF|\xFF\xFE)/', '', $chunk) ?? $chunk;
+
+            while (true) {
+                $rest = ltrim($chunk, " \t\n\r\f\v\0");
+
+                if ($rest !== '') {
+                    return $rest[0] === '<';
+                }
+
+                if (feof($handle)) {
+                    return false;
+                }
+
+                $chunk = fread($handle, 8192);
+
+                if (!\is_string($chunk)) {
+                    return true;
+                }
+            }
+        } finally {
+            fclose($handle);
+        }
     }
 
     /** CSRF, authentication and authorisation, each checked independently. */

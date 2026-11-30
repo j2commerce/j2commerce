@@ -1640,6 +1640,12 @@ class OrderController extends FormController
             $orderPk = (int) $order->j2commerce_order_id;
             $element = (string) ($order->orderpayment_type ?? '');
 
+            // Same per-order lock as Record Payment, so a repeated submit cannot read the refundable figure twice.
+            // sendJson() exits, so the lock is freed with the request's database session.
+            if (OrderRecordedPaymentHelper::acquireLock($orderPk) === null) {
+                throw new UserFacingException(Text::_('COM_J2COMMERCE_ERR_RECORD_PAYMENT_BUSY'));
+            }
+
             if ($element === '') {
                 throw new UserFacingException(Text::_('COM_J2COMMERCE_ERROR_INVALID_REQUEST'));
             }
@@ -1756,6 +1762,12 @@ class OrderController extends FormController
             $orderPk = (int) $order->j2commerce_order_id;
             $element = (string) ($order->orderpayment_type ?? '');
             $model   = $this->getModel();
+
+            // Same per-order lock as Record Payment, so a repeated submit cannot read the balance due twice.
+            // sendJson() exits, so the lock is freed with the request's database session.
+            if (OrderRecordedPaymentHelper::acquireLock($orderPk) === null) {
+                throw new UserFacingException(Text::_('COM_J2COMMERCE_ERR_RECORD_PAYMENT_BUSY'));
+            }
 
             // Parity with the UI gate: balance charges only apply to ledgered orders.
             if (!OrderTransactionHelper::hasLedger($orderPk)) {

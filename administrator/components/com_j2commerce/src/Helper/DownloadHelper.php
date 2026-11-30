@@ -18,6 +18,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Helper;
 
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
+use Joomla\CMS\Log\Log;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Database\ParameterType;
 use Joomla\Registry\Registry;
@@ -487,6 +488,43 @@ final class DownloadHelper
      */
     public static function protectStoredFiles(array $storedPaths, ?callable $trace = null): void
     {
+        self::withRulesLock(static fn () => self::writeProtectedFiles($storedPaths, $trace));
+    }
+
+    /**
+     * Serialises the read-merge-write of the per-file rules: two uploads landing together
+     * would otherwise each write "recorded + itself" and the later one drop the other's name.
+     * A lock that cannot be taken still lets the write run, since a rule written is better than none.
+     */
+    private static function withRulesLock(callable $write): void
+    {
+        $db   = Factory::getContainer()->get(DatabaseInterface::class);
+        $name = 'j2c' . substr(md5(JPATH_SITE . '.' . $db->getPrefix()), 0, 8) . ':downloadrules';
+        $held = false;
+
+        try {
+            $query = $db->getQuery(true)->select('GET_LOCK(:name, 10)')->bind(':name', $name);
+            $held  = (int) $db->setQuery($query)->loadResult() === 1;
+        } catch (\Throwable $e) {
+            Log::add('Download rule lock failed: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
+        }
+
+        try {
+            $write();
+        } finally {
+            if ($held) {
+                try {
+                    $db->setQuery($db->getQuery(true)->select('RELEASE_LOCK(:name)')->bind(':name', $name))->loadResult();
+                } catch (\Throwable $e) {
+                    Log::add('Download rule lock release failed: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
+                }
+            }
+        }
+    }
+
+    /** @param  list<string>  $storedPaths */
+    private static function writeProtectedFiles(array $storedPaths, ?callable $trace): void
+    {
         $byDir = [];
 
         foreach ($storedPaths as $storedPath) {
@@ -524,8 +562,26 @@ final class DownloadHelper
         }
 
         foreach ($byDir as $dir => $names) {
+            // A file denied at upload is not recorded until its product is saved; a write never drops it.
+            foreach (self::stillDenied($dir) as $name) {
+                $names[$name] = $name;
+            }
+
             AttachmentDenyFileHelper::writeDownloadFileDeny($dir, array_values($names), $trace);
         }
+    }
+
+    /**
+     * Names the directory's rules already deny whose file is still on disk.
+     *
+     * @return  list<string>
+     */
+    private static function stillDenied(string $dir): array
+    {
+        return array_values(array_filter(
+            AttachmentDenyFileHelper::deniedDownloadNames($dir),
+            static fn (string $name): bool => is_file($dir . \DIRECTORY_SEPARATOR . $name)
+        ));
     }
 
     /**
@@ -568,11 +624,19 @@ final class DownloadHelper
      */
     public static function releaseStoredFiles(array $removedPaths, ?callable $trace = null): void
     {
-        $dirs = [];
+        self::withRulesLock(static fn () => self::writeReleasedFiles($removedPaths, $trace));
+    }
+
+    /** @param  list<string>  $removedPaths */
+    private static function writeReleasedFiles(array $removedPaths, ?callable $trace): void
+    {
+        $dirs    = [];
+        $removed = [];
 
         foreach ($removedPaths as $removedPath) {
             if ($dir = self::resolveStoredDir((string) $removedPath)) {
-                $dirs[$dir] = $dir;
+                $dirs[$dir]                                                             = $dir;
+                $removed[$dir][basename(str_replace('\\', '/', (string) $removedPath))] = true;
             }
         }
 
@@ -602,6 +666,13 @@ final class DownloadHelper
         }
 
         foreach ($dirs as $dir) {
+            // Only the removed rows' names are released; an upload not yet saved to a product stays denied.
+            foreach (self::stillDenied($dir) as $name) {
+                if (!isset($removed[$dir][$name])) {
+                    $byDir[$dir][$name] = $name;
+                }
+            }
+
             if (isset($byDir[$dir])) {
                 AttachmentDenyFileHelper::writeDownloadFileDeny($dir, array_values($byDir[$dir]), $trace);
 

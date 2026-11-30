@@ -170,27 +170,7 @@ class ProductController extends FormController
             return;
         }
 
-        // Check if product already exists for this article
-        $db     = Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
-        $source = 'com_content';
-        $query  = $db->getQuery(true)
-            ->select($db->quoteName('j2commerce_product_id'))
-            ->from($db->quoteName('#__j2commerce_products'))
-            ->where($db->quoteName('product_source') . ' = :source')
-            ->where($db->quoteName('product_source_id') . ' = :sourceId')
-            ->bind(':source', $source)
-            ->bind(':sourceId', $articleId, ParameterType::INTEGER);
-        $db->setQuery($query);
-        $existingProductId = (int) $db->loadResult();
-
-        if ($existingProductId > 0) {
-            $this->sendJson([
-                'success'    => true,
-                'product_id' => $existingProductId,
-                'message'    => Text::_('COM_J2COMMERCE_PRODUCT_ALREADY_EXISTS'),
-            ]);
-            return;
-        }
+        $db = Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
 
         // Get article data
         $query = $db->getQuery(true)
@@ -218,6 +198,27 @@ class ProductController extends FormController
             $this->sendJson([
                 'success' => false,
                 'message' => Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'),
+            ]);
+            return;
+        }
+
+        // Check if product already exists for this article (after the article's edit right, so the answer reveals nothing)
+        $source = 'com_content';
+        $query  = $db->getQuery(true)
+            ->select($db->quoteName('j2commerce_product_id'))
+            ->from($db->quoteName('#__j2commerce_products'))
+            ->where($db->quoteName('product_source') . ' = :source')
+            ->where($db->quoteName('product_source_id') . ' = :sourceId')
+            ->bind(':source', $source)
+            ->bind(':sourceId', $articleId, ParameterType::INTEGER);
+        $db->setQuery($query);
+        $existingProductId = (int) $db->loadResult();
+
+        if ($existingProductId > 0) {
+            $this->sendJson([
+                'success'    => true,
+                'product_id' => $existingProductId,
+                'message'    => Text::_('COM_J2COMMERCE_PRODUCT_ALREADY_EXISTS'),
             ]);
             return;
         }

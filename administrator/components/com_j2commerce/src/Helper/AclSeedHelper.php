@@ -189,7 +189,11 @@ class AclSeedHelper
 
                 $source = self::ACTION_SEED_SOURCE[$action] ?? null;
 
-                if ($source !== null && Access::checkGroup($groupId, $source, 'com_j2commerce') !== true) {
+                // A source granted earlier in this same pass is not stored yet, so Access cannot see it.
+                if ($source !== null
+                    && ($rules[$source][(string) $groupId] ?? null) !== 1
+                    && Access::checkGroup($groupId, $source, 'com_j2commerce') !== true
+                ) {
                     continue;
                 }
 
