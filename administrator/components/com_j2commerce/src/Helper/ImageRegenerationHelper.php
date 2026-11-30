@@ -221,6 +221,15 @@ class ImageRegenerationHelper
             return $this->sameResult($targets, 'skipped', $clean . ': already a derivative image');
         }
 
+        // SVG is vector and already scales natively — createThumbnail() writes it through
+        // unconverted (see its own svg branch), but this caller always names the destination
+        // with a forced .webp extension, which would save raw SVG markup inside a ".webp" file.
+        // The manual uploader (MultiimageuploaderController::doUpload()) avoids this the same
+        // way: by never calling createThumbnail() for an svg source in the first place.
+        if ($extension === 'svg') {
+            return $this->sameResult($targets, 'skipped', $clean . ': SVG is vector and needs no regenerated thumbnail');
+        }
+
         $absolute = $this->resolveAndConfine($clean);
 
         if ($absolute === null) {
