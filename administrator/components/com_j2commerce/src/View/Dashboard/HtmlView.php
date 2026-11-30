@@ -200,8 +200,27 @@ class HtmlView extends BaseHtmlView
         foreach ((is_iterable($rawIcons) ? $rawIcons : []) as $entry) {
             $entry = self::normalisePluginEntry($entry, ['text' => ['name', 'title'], 'image' => ['icon']], 'j2commerce-plugin-icon');
 
-            if ($entry === null || ($entry['link'] ?? '') === '') {
+            if ($entry === null) {
                 continue;
+            }
+
+            // The quick-icon layout escapes these values; the link schemes are checked here.
+            unset($entry['onclick']);
+            $entry['link'] = self::allowedLink((string) ($entry['link'] ?? ''));
+
+            if ($entry['link'] === '') {
+                continue;
+            }
+
+            // ajaxurl feeds the layout's data-url; ajaxUrl feeds the dashboard script's fetch.
+            foreach (['linkadd', 'ajaxurl', 'ajaxUrl'] as $key) {
+                if (isset($entry[$key])) {
+                    $entry[$key] = self::allowedLink((string) $entry[$key]);
+
+                    if ($entry[$key] === '') {
+                        unset($entry[$key]);
+                    }
+                }
             }
 
             if (isset($entry['access']) && \is_array($entry['access'])) {
@@ -253,17 +272,9 @@ class HtmlView extends BaseHtmlView
             $msg['text'] = htmlspecialchars((string) $msg['text'], ENT_QUOTES, 'UTF-8', false);
 
             if (isset($msg['link'])) {
-                $link = (string) $msg['link'];
-
                 // Encoding is not scheme validation, and this is the boundary a plugin's values
                 // are declared safe at — a half-boundary is the kind that gets relied on.
-                $allowed = str_starts_with($link, 'index.php')
-                    || str_starts_with($link, '/')
-                    || str_starts_with($link, '#')
-                    || str_starts_with($link, 'http://')
-                    || str_starts_with($link, 'https://');
-
-                $msg['link'] = $allowed ? htmlspecialchars($link, ENT_QUOTES, 'UTF-8', false) : '';
+                $msg['link'] = htmlspecialchars(self::allowedLink((string) $msg['link']), ENT_QUOTES, 'UTF-8', false);
             }
 
             $this->dashboardMessages[] = $msg;
@@ -641,6 +652,23 @@ JS);
 
         $this->addToolbar();
         parent::display($tpl);
+    }
+
+    // Browsers read a backslash as a slash and drop tabs and newlines, so a link holding
+    // either, or any control character or space, is refused before the prefix check.
+    private static function allowedLink(string $link): string
+    {
+        if (preg_match('/[\x00-\x20\x7F\\\\]/', $link) === 1) {
+            return '';
+        }
+
+        $allowed = str_starts_with($link, 'index.php')
+            || (str_starts_with($link, '/') && !str_starts_with($link, '//'))
+            || str_starts_with($link, '#')
+            || str_starts_with($link, 'http://')
+            || str_starts_with($link, 'https://');
+
+        return $allowed ? $link : '';
     }
 
     /**

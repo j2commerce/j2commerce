@@ -386,7 +386,7 @@ class ProductsController extends AdminController
         $productId  = $app->getInput()->post->getInt('product_id', 0);
         $limitstart = $app->getInput()->post->getInt('limitstart', 0);
         $limit      = $app->getInput()->post->getInt('limit', 20);
-        $formPrefix = $app->getInput()->post->getString('form_prefix', '[attribs][j2commerce]');
+        $formPrefix = self::formPrefix($app->getInput()->post->getString('form_prefix', ''), '[attribs][j2commerce]');
 
         $html = '';
 
@@ -2289,7 +2289,7 @@ class ProductsController extends AdminController
         $productId  = $app->getInput()->getInt('product_id', 0);
         $limitstart = $app->getInput()->getInt('limitstart', 0);
         $limit      = $app->getInput()->getInt('limit', 20);
-        $formPrefix = $app->getInput()->getString('form_prefix', 'jform[attribs][j2commerce]');
+        $formPrefix = self::formPrefix($app->getInput()->getString('form_prefix', ''), 'jform[attribs][j2commerce]');
 
         $response = ['html' => '', 'total' => 0];
 
@@ -2736,6 +2736,12 @@ class ProductsController extends AdminController
         ]);
     }
 
+    // The prefix becomes an input name in rendered HTML, so it is limited to name characters.
+    private static function formPrefix(string $prefix, string $default): string
+    {
+        return preg_match('/^[A-Za-z0-9_\[\]]+$/D', $prefix) === 1 ? $prefix : $default;
+    }
+
     /** Resolve parent option values — parent_id stores a global option_id, not a productoption_id */
     private function resolveParentOptionValues(object $productOption): array
     {
@@ -3058,7 +3064,7 @@ class ProductsController extends AdminController
         }
 
         $productId  = $app->getInput()->getInt('product_id', 0);
-        $formPrefix = $app->getInput()->getString('form_prefix', 'jform[attribs][j2commerce]');
+        $formPrefix = self::formPrefix($app->getInput()->getString('form_prefix', ''), 'jform[attribs][j2commerce]');
         $rawInput   = $app->getInput()->post->getArray();
         $options    = isset($rawInput['options']) && \is_array($rawInput['options']) ? $rawInput['options'] : [];
 
