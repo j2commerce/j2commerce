@@ -804,6 +804,22 @@ class OrderController extends FormController
         return $this->checkAjaxAccess($action, 'j2commerce.editorders');
     }
 
+    /** The order-edit gate plus the dedicated action for a task that moves money through a gateway. */
+    private function checkOrderMoneyAccess(string $action): bool
+    {
+        if (!$this->checkOrderEditAccess()) {
+            return false;
+        }
+
+        if (!J2CommerceHelper::canAccess($action)) {
+            $this->sendJson(['success' => false, 'message' => Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN')]);
+
+            return false;
+        }
+
+        return true;
+    }
+
     /** CSRF + the j2commerce.vieworders gate for read-only order AJAX endpoints. */
     private function checkOrderViewAccess(): bool
     {
@@ -1610,7 +1626,7 @@ class OrderController extends FormController
      */
     public function ajaxRefundOrderPayment(): void
     {
-        if (!$this->checkOrderEditAccess()) {
+        if (!$this->checkOrderMoneyAccess('j2commerce.refundpayment')) {
             return;
         }
 
@@ -1623,6 +1639,12 @@ class OrderController extends FormController
 
             $orderPk = (int) $order->j2commerce_order_id;
             $element = (string) ($order->orderpayment_type ?? '');
+
+            // Same per-order lock as Record Payment, so a repeated submit cannot read the refundable figure twice.
+            // sendJson() exits, so the lock is freed with the request's database session.
+            if (OrderRecordedPaymentHelper::acquireLock($orderPk) === null) {
+                throw new UserFacingException(Text::_('COM_J2COMMERCE_ERR_RECORD_PAYMENT_BUSY'));
+            }
 
             if ($element === '') {
                 throw new UserFacingException(Text::_('COM_J2COMMERCE_ERROR_INVALID_REQUEST'));
@@ -1726,7 +1748,7 @@ class OrderController extends FormController
      */
     public function ajaxChargeOrderBalance(): void
     {
-        if (!$this->checkOrderEditAccess()) {
+        if (!$this->checkOrderMoneyAccess('j2commerce.chargepayment')) {
             return;
         }
 
@@ -1740,6 +1762,12 @@ class OrderController extends FormController
             $orderPk = (int) $order->j2commerce_order_id;
             $element = (string) ($order->orderpayment_type ?? '');
             $model   = $this->getModel();
+
+            // Same per-order lock as Record Payment, so a repeated submit cannot read the balance due twice.
+            // sendJson() exits, so the lock is freed with the request's database session.
+            if (OrderRecordedPaymentHelper::acquireLock($orderPk) === null) {
+                throw new UserFacingException(Text::_('COM_J2COMMERCE_ERR_RECORD_PAYMENT_BUSY'));
+            }
 
             // Parity with the UI gate: balance charges only apply to ledgered orders.
             if (!OrderTransactionHelper::hasLedger($orderPk)) {
@@ -2047,13 +2075,7 @@ class OrderController extends FormController
 
     private function recordLedgerEntry(bool $refund): void
     {
-        if (!$this->checkOrderEditAccess()) {
-            return;
-        }
-
-        if (!J2CommerceHelper::canAccess('j2commerce.recordpayment')) {
-            $this->sendJson(['success' => false, 'message' => Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN')]);
-
+        if (!$this->checkOrderMoneyAccess('j2commerce.recordpayment')) {
             return;
         }
 

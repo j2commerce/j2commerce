@@ -24,6 +24,16 @@ abstract class AbstractMenuItemCheck extends AbstractSetupCheck
     abstract protected function getMenuTitle(): string;
     abstract protected function getMenuLink(): string;
 
+    /**
+     * The link and title this check offers to create; the setup guide creates nothing else.
+     *
+     * @return  array{link: string, title: string}
+     */
+    public function getMenuItemDefaults(): array
+    {
+        return ['link' => $this->getMenuLink(), 'title' => $this->getMenuTitle()];
+    }
+
     public function getGroup(): string
     {
         return 'storefront_pages';

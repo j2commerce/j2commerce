@@ -50,6 +50,8 @@ class AclSeedHelper
         'j2commerce.viewsetup',
         'j2commerce.editsetup',
         'j2commerce.recordpayment',
+        'j2commerce.chargepayment',
+        'j2commerce.refundpayment',
     ];
 
     /** Extension-params key marking the seed as done; canAccess() reads it too. */
@@ -67,8 +69,9 @@ class AclSeedHelper
      * 2 — 6.5.0 added j2commerce.editproducts and j2commerce.editsetup.
      * 3 — 6.5.0 added j2commerce.exportorders.
      * 4 — 6.7.0 added j2commerce.recordpayment, seeded from j2commerce.editorders.
+     * 5 — 6.7.0 added j2commerce.chargepayment and j2commerce.refundpayment, seeded from j2commerce.editorders.
      */
-    public const SEED_VERSION = 4;
+    public const SEED_VERSION = 5;
 
     /** Extension-params key holding the version of CUSTOM_ACL_ACTIONS last seeded. */
     public const SEED_VERSION_FLAG = 'acl_seed_version';
@@ -79,11 +82,15 @@ class AclSeedHelper
         'j2commerce.editsetup'     => 2,
         'j2commerce.exportorders'  => 3,
         'j2commerce.recordpayment' => 4,
+        'j2commerce.chargepayment' => 5,
+        'j2commerce.refundpayment' => 5,
     ];
 
-    /** Action a group must already be allowed, on top of core.manage, to receive the seeded action; keeps Managers from gaining recordpayment where editorders is withheld. */
+    /** Action a group must already be allowed, on top of core.manage, to receive the seeded action; keeps Managers from gaining a money action where editorders is withheld. */
     private const ACTION_SEED_SOURCE = [
         'j2commerce.recordpayment' => 'j2commerce.editorders',
+        'j2commerce.chargepayment' => 'j2commerce.editorders',
+        'j2commerce.refundpayment' => 'j2commerce.editorders',
     ];
 
     /**
@@ -173,6 +180,8 @@ class AclSeedHelper
                 continue;
             }
 
+            $grantedNow = [];
+
             foreach ($pending as $action) {
                 // null = nothing set anywhere in the group's path. false = an explicit
                 // deny an administrator entered; honour it rather than overwrite it.
@@ -182,11 +191,17 @@ class AclSeedHelper
 
                 $source = self::ACTION_SEED_SOURCE[$action] ?? null;
 
-                if ($source !== null && Access::checkGroup($groupId, $source, 'com_j2commerce') !== true) {
+                // A source granted earlier in this same pass is not stored yet, so Access cannot see it;
+                // only that grant counts, never a stored allow that Access resolves as denied.
+                if ($source !== null
+                    && !isset($grantedNow[$source])
+                    && Access::checkGroup($groupId, $source, 'com_j2commerce') !== true
+                ) {
                     continue;
                 }
 
                 $rules[$action][(string) $groupId] = 1;
+                $grantedNow[$action]               = true;
                 $granted++;
             }
         }

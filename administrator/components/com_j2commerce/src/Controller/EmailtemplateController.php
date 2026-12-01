@@ -43,6 +43,11 @@ class EmailtemplateController extends FormController
 
     protected string $writeAction = 'j2commerce.editsetup';
 
+    protected function readAction(): ?string
+    {
+        return 'j2commerce.viewsetup';
+    }
+
     /**
      * loadTemplate and getShortcodes read the shipped template files and the tag list.
      * preview is not listed: it renders the submitted body against a real order row.

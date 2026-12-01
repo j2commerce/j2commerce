@@ -1411,6 +1411,8 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
             'j2commerce.editorders'    => ['7' => 1],
             'j2commerce.exportorders'  => ['7' => 1],
             'j2commerce.recordpayment' => ['7' => 1],
+            'j2commerce.chargepayment' => ['7' => 1],
+            'j2commerce.refundpayment' => ['7' => 1],
             'j2commerce.viewproducts'  => ['6' => 1],
             'j2commerce.editproducts'  => ['7' => 1],
             'j2commerce.viewreports'   => ['7' => 1],

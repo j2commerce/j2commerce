@@ -549,6 +549,44 @@ README;
     }
 
     /**
+     * Names the per-file rules in a directory deny now, read back from the web.config this
+     * class writes (its location paths carry the exact names) and from its .htaccess patterns.
+     * A web.config that is the site's own is skipped.
+     *
+     * @return  list<string>
+     *
+     * @since  6.7.0
+     */
+    public static function deniedDownloadNames(string $dir): array
+    {
+        $read  = static fn (string $file): string => is_file($dir . $file) ? (string) @file_get_contents($dir . $file) : '';
+        $names = [];
+
+        $config = $read('/web.config');
+
+        if (str_contains($config, self::DOWNLOAD_MARKER) && preg_match_all('#<location path="([^"]*)">#', $config, $matches)) {
+            $names = array_map(static fn (string $raw): string => html_entity_decode($raw, ENT_QUOTES | ENT_XML1, 'UTF-8'), $matches[1]);
+        }
+
+        // Both files are read, so a name either one still carries survives a failed write of the other.
+        $htaccess = $read('/.htaccess');
+
+        // Each pattern is preg_quote()d names joined by '|'; preg_quote escapes a literal '|', so an unescaped one separates names.
+        if (str_contains($htaccess, self::DOWNLOAD_MARKER) && preg_match_all('#<FilesMatch "\(\?i\)\^\(\?:(.*)\)\$">#', $htaccess, $matches)) {
+            foreach ($matches[1] as $pattern) {
+                foreach (preg_split('#(?<!\\\\)\|#', $pattern) ?: [] as $quoted) {
+                    $names[] = preg_replace('#\\\\(.)#s', '$1', $quoted) ?? '';
+                }
+            }
+        }
+
+        return array_values(array_unique(array_filter(
+            $names,
+            static fn (string $name): bool => $name !== '' && !str_contains($name, '/') && !str_contains($name, '\\')
+        )));
+    }
+
+    /**
      * Drop the per-file rules from a directory that no longer holds a recorded download.
      * Only a file carrying DOWNLOAD_MARKER is removed, so a tree-wide pair or a ruleset
      * the site wrote itself is never touched.

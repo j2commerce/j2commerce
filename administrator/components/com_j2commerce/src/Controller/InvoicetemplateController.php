@@ -34,6 +34,11 @@ class InvoicetemplateController extends FormController
 
     protected string $writeAction = 'j2commerce.editsetup';
 
+    protected function readAction(): ?string
+    {
+        return 'j2commerce.viewsetup';
+    }
+
     /**
      * getTemplatePresets and loadTemplate read the shipped presets and template files.
      * preview is not listed: it renders the submitted body against a real order row.
