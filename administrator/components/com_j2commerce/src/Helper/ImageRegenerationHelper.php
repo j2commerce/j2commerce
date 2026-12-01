@@ -33,6 +33,9 @@ class ImageRegenerationHelper
     /** 'both' makes each source's thumbnail and tiny image in one pass: one read, one download, one row write. */
     private const ALLOWED_SCOPES = ['thumbs', 'tiny', 'both'];
 
+    /** @var array<int, string>|null */
+    private ?array $imageRoots = null;
+
     public function __construct(private readonly DatabaseInterface $db)
     {
     }
@@ -224,7 +227,11 @@ class ImageRegenerationHelper
         $absolute = $this->resolveAndConfine($clean);
 
         if ($absolute === null) {
-            return $this->sameResult($targets, 'skipped', $clean . ': source file not found');
+            $real   = realpath(JPATH_ROOT . '/' . $clean);
+            $inSite = $real !== false && is_file($real) && str_starts_with(str_replace('\\', '/', $real), $this->siteRoot());
+            $reason = $inSite ? ': outside the configured image directories' : ': source file not found';
+
+            return $this->sameResult($targets, 'skipped', $clean . $reason);
         }
 
         $webpBasename = File::stripExt(basename($absolute)) . '.webp';
@@ -399,17 +406,19 @@ class ImageRegenerationHelper
         }
     }
 
-    /** First configured product image directory plus /remote; never a path that climbs out of the site root. */
+    /** First configured product image directory plus /remote; never the site root or a path outside it. */
     private function remoteDirectory(): string
     {
+        return ($this->safeDirectory(ConfigHelper::getImageDirectoryPaths(['images/products'])[0] ?? '') ?: 'images/products') . '/remote';
+    }
+
+    /** Site-relative directory with '/' separators, or '' for the site root itself or a path that climbs out of it. */
+    private function safeDirectory(mixed $directory): string
+    {
         // Backslashes are separators on Windows, and a colon would name a drive or stream wrapper.
-        $base = trim(str_replace('\\', '/', (string) (ConfigHelper::getImageDirectoryPaths(['images/products'])[0] ?? '')), '/');
+        $directory = trim(str_replace('\\', '/', (string) $directory), '/');
 
-        if ($base === '' || preg_match('#(^|/)\.\.(/|$)|:#', $base) === 1) {
-            $base = 'images/products';
-        }
-
-        return $base . '/remote';
+        return preg_match('#(^|/)\.{1,2}(/|$)|:#', $directory) === 1 ? '' : $directory;
     }
 
     private function tally(array $result, int $productId, string $size, int &$generated, int &$skipped, int &$failed, array &$errors): void
@@ -443,19 +452,62 @@ class ImageRegenerationHelper
         return $path;
     }
 
-    /** Realpath-confine a repo-relative path to JPATH_ROOT; null if missing or escapes the root. */
+    /** Realpath-confine a site-relative path to the configured image directories; null if missing or outside them. */
     private function resolveAndConfine(string $relativePath): ?string
     {
         $real = realpath(JPATH_ROOT . '/' . $relativePath);
 
-        if ($real === false) {
+        if ($real === false || !is_file($real)) {
             return null;
         }
 
-        $normalizedRoot = rtrim(str_replace('\\', '/', JPATH_ROOT), '/') . '/';
         $normalizedReal = str_replace('\\', '/', $real);
 
-        return str_starts_with($normalizedReal, $normalizedRoot) ? $normalizedReal : null;
+        foreach ($this->imageRoots() as $root) {
+            if (str_starts_with($normalizedReal, $root)) {
+                return $normalizedReal;
+            }
+        }
+
+        return null;
+    }
+
+    private function siteRoot(): string
+    {
+        return rtrim(str_replace('\\', '/', realpath(JPATH_ROOT) ?: JPATH_ROOT), '/') . '/';
+    }
+
+    /** @return array<int, string> Resolved image directory roots, each ending in '/'. */
+    private function imageRoots(): array
+    {
+        if ($this->imageRoots !== null) {
+            return $this->imageRoots;
+        }
+
+        $siteRoot = $this->siteRoot();
+        $roots    = [];
+
+        foreach (ConfigHelper::getImageDirectoryPaths() as $directory) {
+            $directory = $this->safeDirectory($directory);
+
+            if ($directory === '') {
+                continue;
+            }
+
+            $resolved = realpath(JPATH_ROOT . '/' . $directory);
+
+            if ($resolved === false || !is_dir($resolved)) {
+                continue;
+            }
+
+            $resolved = rtrim(str_replace('\\', '/', $resolved), '/') . '/';
+
+            if (str_starts_with($resolved, $siteRoot) && $resolved !== $siteRoot) {
+                $roots[] = $resolved;
+            }
+        }
+
+        return $this->imageRoots = array_values(array_unique($roots));
     }
 
     /**
