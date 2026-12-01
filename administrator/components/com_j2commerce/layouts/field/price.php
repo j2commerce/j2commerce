@@ -29,6 +29,8 @@ $autofocus     = $autofocus ?? false;
 $spellcheck    = $spellcheck ?? false;
 $dirname       = $dirname ?? '';
 $value         = $value ?? '';
+$id            = htmlspecialchars((string) ($id ?? ''), ENT_QUOTES, 'UTF-8');
+$name          = htmlspecialchars((string) ($name ?? ''), ENT_QUOTES, 'UTF-8');
 
 /**
  * Layout variables
@@ -103,7 +105,7 @@ $attributes = [
     !empty($validationtext) ? 'data-validation-text="' . $this->escape(Text::_($validationtext)) . '"' : '',
 ];
 
-$addonBeforeHtml = '<span class="input-group-text">'.$currencySymbol.'</span>';
+$addonBeforeHtml = '<span class="input-group-text">' . htmlspecialchars((string) $currencySymbol, ENT_QUOTES, 'UTF-8', false) . '</span>';
 
 ?>
 

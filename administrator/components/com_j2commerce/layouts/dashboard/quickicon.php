@@ -17,13 +17,11 @@ use Joomla\CMS\Language\Text;
 
 $id      = empty($displayData['id']) ? '' : (' id="' . $this->escape($displayData['id']) . '"');
 $target  = empty($displayData['target']) ? '' : (' target="' . $this->escape($displayData['target']) . '"');
-$onclick = empty($displayData['onclick']) ? '' : (' onclick="' . $displayData['onclick'] . '"');
 
-if (isset($displayData['ajaxurl'])) {
-    $dataUrl = 'data-url="' . $displayData['ajaxurl'] . '"';
-} else {
-    $dataUrl = '';
-}
+// Plugin links may come from Route::_(), which already encodes &, so never double-encode.
+$escapeUrl = static fn ($url): string => htmlspecialchars((string) $url, ENT_QUOTES, 'UTF-8', false);
+
+$dataUrl = isset($displayData['ajaxurl']) ? 'data-url="' . $escapeUrl($displayData['ajaxurl']) . '"' : '';
 
 // The title for the link (a11y)
 $title = empty($displayData['title']) ? '' : (' title="' . $this->escape($displayData['title']) . '"');
@@ -44,7 +42,7 @@ if (isset($displayData['linkadd'])) : ?>
         <li class="quickicon quickicon-single border-0">
             <?php endif; ?>
 
-            <a <?php echo $id . $class; ?> href="<?php echo $displayData['link']; ?>"<?php echo $target . $onclick . $title; ?>>
+            <a <?php echo $id . $class; ?> href="<?php echo $escapeUrl($displayData['link']); ?>"<?php echo $target . $title; ?>>
                 <div class="quickicon-info">
                     <?php if (isset($displayData['image'])) : ?>
                         <div class="quickicon-icon">
@@ -81,7 +79,7 @@ if (isset($displayData['linkadd'])) : ?>
         <?php // Add the link to the edit-form
         if (isset($displayData['linkadd'])) : ?>
         <li class="quickicon-linkadd j-links-link d-flex">
-            <a class="d-flex" href="<?php echo $displayData['linkadd']; ?>" title="<?php echo Text::_($displayData['name'] . '_ADD'); ?>">
+            <a class="d-flex" href="<?php echo $escapeUrl($displayData['linkadd']); ?>" title="<?php echo $this->escape(Text::_($displayData['name'] . '_ADD')); ?>">
                 <span class="icon-plus" aria-hidden="true"></span>
             </a>
         </li>

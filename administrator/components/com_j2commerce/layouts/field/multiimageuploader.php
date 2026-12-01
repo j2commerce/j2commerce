@@ -17,9 +17,9 @@ use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Language\Text;
 
 /** @var array $displayData */
-$id       = $displayData['id'];
-$name     = $displayData['name'];
-$value    = $displayData['value'];
+$id       = htmlspecialchars((string) $displayData['id'], ENT_QUOTES, 'UTF-8');
+$name     = htmlspecialchars((string) $displayData['name'], ENT_QUOTES, 'UTF-8');
+$value    = \is_array($displayData['value']) ? array_values($displayData['value']) : [];
 $options  = $displayData['options'];
 $required = $displayData['required'];
 $disabled = $displayData['disabled'];
@@ -61,22 +61,22 @@ $totalImages = $hasImages ? count($value) : 0;
     <div class="uppymedia-preview">
         <?php if ($hasImages): ?>
             <?php foreach ($value as $index => $file): ?>
-                <div class="uppymedia-image <?php echo $index === 0 ? 'main-image' : ''; ?>" data-index="<?php echo $index; ?>">
+                <div class="uppymedia-image <?php echo $index === 0 ? 'main-image' : ''; ?>" data-index="<?php echo (int) $index; ?>">
                     <img src="<?php echo htmlspecialchars($file['thumb_url'] ?? $file['url'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
                          alt="<?php echo htmlspecialchars($file['alt_text'] ?? '', ENT_QUOTES, 'UTF-8'); ?>">
                     <label class="uppymedia-select-check" title="<?php echo Text::_('COM_J2COMMERCE_MULTIIMAGEUPLOADER_SELECT_IMAGE'); ?>">
-                        <input type="checkbox" class="uppymedia-image-checkbox" data-index="<?php echo $index; ?>">
+                        <input type="checkbox" class="uppymedia-image-checkbox" data-index="<?php echo (int) $index; ?>">
                         <span class="uppymedia-checkmark"></span>
                     </label>
                     <?php if ($totalImages > 1): ?>
                     <div class="uppymedia-move-arrows">
                         <?php if ($index > 0): ?>
-                        <button type="button" class="uppymedia-move-btn" data-action="move-left" data-index="<?php echo $index; ?>" title="<?php echo Text::_('COM_J2COMMERCE_MULTIIMAGEUPLOADER_MOVE_LEFT'); ?>">
+                        <button type="button" class="uppymedia-move-btn" data-action="move-left" data-index="<?php echo (int) $index; ?>" title="<?php echo Text::_('COM_J2COMMERCE_MULTIIMAGEUPLOADER_MOVE_LEFT'); ?>">
                             <span class="fa-solid fa-chevron-left" aria-hidden="true"></span>
                         </button>
                         <?php endif; ?>
                         <?php if ($index < $totalImages - 1): ?>
-                        <button type="button" class="uppymedia-move-btn" data-action="move-right" data-index="<?php echo $index; ?>" title="<?php echo Text::_('COM_J2COMMERCE_MULTIIMAGEUPLOADER_MOVE_RIGHT'); ?>">
+                        <button type="button" class="uppymedia-move-btn" data-action="move-right" data-index="<?php echo (int) $index; ?>" title="<?php echo Text::_('COM_J2COMMERCE_MULTIIMAGEUPLOADER_MOVE_RIGHT'); ?>">
                             <span class="fa-solid fa-chevron-right" aria-hidden="true"></span>
                         </button>
                         <?php endif; ?>
@@ -87,7 +87,7 @@ $totalImages = $hasImages ? count($value) : 0;
                            placeholder="<?php echo Text::_('COM_J2COMMERCE_MULTIIMAGEUPLOADER_ALT_TEXT_PLACEHOLDER'); ?>"
                            value="<?php echo htmlspecialchars($file['alt_text'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
                            data-action="alt-text"
-                           data-index="<?php echo $index; ?>"
+                           data-index="<?php echo (int) $index; ?>"
                            aria-label="<?php echo Text::_('COM_J2COMMERCE_MULTIIMAGEUPLOADER_ALT_TEXT'); ?>" />
                 </div>
             <?php endforeach; ?>

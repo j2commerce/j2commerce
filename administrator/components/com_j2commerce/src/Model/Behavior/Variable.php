@@ -335,7 +335,7 @@ class Variable implements ProductApiHandlerInterface
                     $gallery = \is_string($item->variant_images)
                         ? (json_decode($item->variant_images, true) ?? [])
                         : (array) $item->variant_images;
-                    $variantParams['variant_images'] = $gallery;
+                    $variantParams['variant_images'] = \is_array($gallery) ? array_values($gallery) : [];
                     unset($item->variant_images);
                 }
 
