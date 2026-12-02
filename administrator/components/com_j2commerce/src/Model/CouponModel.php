@@ -369,6 +369,11 @@ class CouponModel extends AdminModel
         $data['max_uses']          = isset($data['max_uses']) ? (int) $data['max_uses'] : 0;
         $data['max_customer_uses'] = isset($data['max_customer_uses']) ? (int) $data['max_customer_uses'] : 0;
 
+        // Blank means every unit; an empty string would not fit the integer column.
+        if (\array_key_exists('max_quantity', $data)) {
+            $data['max_quantity'] = max(0, (int) $data['max_quantity']);
+        }
+
         // Handle date fields
         if (isset($data['valid_from']) && empty($data['valid_from'])) {
             $data['valid_from'] = null;
@@ -1126,25 +1131,13 @@ class CouponModel extends AdminModel
      */
     private function validateProductIds(): void
     {
-        $couponProducts   = $this->getSelectedProducts();
-        $couponCategories = [];
-
-        if (!empty($this->coupon->product_category)) {
-            $couponCategories = explode(',', $this->coupon->product_category);
-        }
-
-        // If no restrictions, coupon is valid for all products
-        if (!\count($couponCategories) && !\count($couponProducts) && empty($this->coupon->brand_ids)) {
+        if (!$this->hasProductScope($this->coupon)) {
             return;
         }
 
-        $validForCart = false;
-        $app          = Factory::getApplication();
-        $db           = $this->getDatabase();
-
         try {
             /** @var CartModel $cartModel */
-            $cartModel = $app->bootComponent('com_j2commerce')
+            $cartModel = Factory::getApplication()->bootComponent('com_j2commerce')
                 ->getMVCFactory()
                 ->createModel('Cart', 'Administrator', ['ignore_request' => true]);
 
@@ -1155,51 +1148,9 @@ class CouponModel extends AdminModel
                     return;
                 }
 
-                // Check product categories
-                if (\count($couponCategories) > 0) {
-                    foreach ($cartItems as $cartItem) {
-                        $query     = $db->getQuery(true);
-                        $productId = (int) $cartItem->product_id;
-                        $query->select($db->quoteName('c.catid'))
-                            ->from($db->quoteName('#__j2commerce_products', 'p'))
-                            ->join('INNER', $db->quoteName('#__content', 'c') . ' ON ' . $db->quoteName('c.id') . ' = ' . $db->quoteName('p.product_source_id'))
-                            ->where($db->quoteName('p.j2commerce_product_id') . ' = :productId')
-                            ->bind(':productId', $productId, ParameterType::INTEGER);
-                        $db->setQuery($query);
-                        $catId = $db->loadResult();
+                $productIds = array_map(static fn ($cartItem) => (int) $cartItem->product_id, $cartItems);
 
-                        if ($catId && \in_array($catId, $couponCategories)) {
-                            $validForCart = true;
-                            break;
-                        }
-                    }
-                }
-
-                // Check products
-                if (\count($couponProducts) > 0 && !$validForCart) {
-                    foreach ($cartItems as $cartItem) {
-                        if (\in_array($cartItem->product_id, $couponProducts)) {
-                            $validForCart = true;
-                            break;
-                        }
-                    }
-                }
-
-                // Check manufacturers/brands
-                if (!empty($this->coupon->brand_ids) && !$validForCart) {
-                    $brandIds = explode(',', $this->coupon->brand_ids);
-
-                    foreach ($cartItems as $cartItem) {
-                        $manufacturerId = $cartItem->manufacturer_id ?? '';
-
-                        if (!empty($manufacturerId) && \in_array($manufacturerId, $brandIds)) {
-                            $validForCart = true;
-                            break;
-                        }
-                    }
-                }
-
-                if (!$validForCart) {
+                if (!$this->getEligibleProductIds($this->coupon, $productIds)) {
                     throw new CouponRejection(Text::_('COM_J2COMMERCE_COUPON_NOT_VALID_FOR_PRODUCT'));
                 }
             }
@@ -1228,98 +1179,14 @@ class CouponModel extends AdminModel
      */
     private function validateAdminProductIds(object $order): void
     {
-        $couponProducts   = $this->getSelectedProducts();
-        $couponCategories = [];
-        $validForCart     = false;
-
-        if (!empty($this->coupon->product_category)) {
-            $couponCategories = explode(',', $this->coupon->product_category);
-        }
-
-        // If no restrictions, coupon is valid for all products
-        if (!\count($couponCategories) && !\count($couponProducts) && empty($this->coupon->brand_ids)) {
+        if (!$this->hasProductScope($this->coupon) || !Factory::getApplication()->isClient('administrator')) {
             return;
         }
 
-        $app = Factory::getApplication();
+        $productIds = $order->product_ids
+            ?? array_map(static fn ($item) => (int) $item->product_id, method_exists($order, 'getItems') ? $order->getItems() : []);
 
-        // Only validate in admin
-        if (!$app->isClient('administrator')) {
-            return;
-        }
-
-        // Get order items
-        $orderItems = method_exists($order, 'getItems') ? $order->getItems() : [];
-
-        if (empty($orderItems)) {
-            return;
-        }
-
-        $db = $this->getDatabase();
-
-        // Check product categories
-        if (\count($couponCategories) > 0) {
-            foreach ($orderItems as $orderItem) {
-                // Load product to get source info
-                try {
-                    /** @var ProductsModel $productModel */
-                    $productModel = $app->bootComponent('com_j2commerce')
-                        ->getMVCFactory()
-                        ->createModel('Products', 'Administrator', ['ignore_request' => true]);
-
-                    if ($productModel) {
-                        $productModel->setState('filter.product_id', $orderItem->product_id);
-                        $products = $productModel->getItems();
-                        $product  = $products[0] ?? null;
-
-                        if ($product && $product->product_source === 'com_content') {
-                            $query    = $db->getQuery(true);
-                            $sourceId = (int) $product->product_source_id;
-                            $query->select('catid')
-                                ->from($db->quoteName('#__content'))
-                                ->where($db->quoteName('id') . ' = :sourceId')
-                                ->bind(':sourceId', $sourceId, ParameterType::INTEGER);
-                            $db->setQuery($query);
-                            $catId = $db->loadResult();
-
-                            if ($catId && \in_array($catId, $couponCategories)) {
-                                $validForCart = true;
-                                break;
-                            }
-                        }
-                    }
-                } catch (\Exception $e) {
-                    // Skip this item
-                    continue;
-                }
-            }
-        }
-
-        // Check products
-        if (\count($couponProducts) > 0 && !$validForCart) {
-            foreach ($orderItems as $orderItem) {
-                if (\in_array($orderItem->product_id, $couponProducts)) {
-                    $validForCart = true;
-                    break;
-                }
-            }
-        }
-
-        // Check manufacturers/brands
-        if (!empty($this->coupon->brand_ids) && !$validForCart) {
-            $brandIds = explode(',', $this->coupon->brand_ids);
-
-            foreach ($orderItems as $orderItem) {
-                $manufacturerId = $orderItem->manufacturer_id ?? '';
-
-                if (!empty($manufacturerId) && \in_array($manufacturerId, $brandIds)) {
-                    $validForCart = true;
-                    break;
-                }
-            }
-        }
-
-        if (!$validForCart) {
+        if ($productIds && !$this->getEligibleProductIds($this->coupon, $productIds)) {
             throw new CouponRejection(Text::_('COM_J2COMMERCE_COUPON_NOT_VALID_FOR_PRODUCT'));
         }
     }
@@ -1340,6 +1207,126 @@ class CouponModel extends AdminModel
         }
 
         return $products;
+    }
+
+    /**
+     * The given product ids the coupon's product, category and brand scope covers. A coupon with
+     * no scope covers every product; a product qualifies by matching any one of the three lists.
+     *
+     * @param   int[]  $productIds
+     *
+     * @return  int[]
+     */
+    public function getEligibleProductIds(object $coupon, array $productIds): array
+    {
+        $productIds = array_values(array_unique(array_filter(array_map('intval', $productIds))));
+
+        if (!$this->hasProductScope($coupon)) {
+            return $productIds;
+        }
+
+        $products   = $this->csvIds((string) ($coupon->products ?? ''));
+        $categories = $this->csvIds((string) ($coupon->product_category ?? ''));
+        $brands     = $this->csvIds((string) ($coupon->brand_ids ?? ''));
+
+        $eligible = array_values(array_intersect($productIds, $products));
+        $rest     = array_values(array_diff($productIds, $eligible));
+
+        if (!$rest || (!$categories && !$brands)) {
+            return $eligible;
+        }
+
+        $db     = $this->getDatabase();
+        $source = 'com_content';
+        $query  = $db->getQuery(true)
+            ->select([
+                $db->quoteName('p.j2commerce_product_id', 'product_id'),
+                $db->quoteName('p.manufacturer_id'),
+                $db->quoteName('c.catid'),
+            ])
+            ->from($db->quoteName('#__j2commerce_products', 'p'))
+            ->join(
+                'LEFT',
+                $db->quoteName('#__content', 'c'),
+                $db->quoteName('c.id') . ' = ' . $db->quoteName('p.product_source_id')
+                . ' AND ' . $db->quoteName('p.product_source') . ' = :source'
+            )
+            ->whereIn($db->quoteName('p.j2commerce_product_id'), $rest)
+            ->bind(':source', $source);
+
+        foreach ($db->setQuery($query)->loadObjectList() as $row) {
+            if (\in_array((int) $row->catid, $categories, true) || \in_array((int) $row->manufacturer_id, $brands, true)) {
+                $eligible[] = (int) $row->product_id;
+            }
+        }
+
+        return $eligible;
+    }
+
+    /**
+     * The discount a coupon gives on the given lines, capped by its Maximum Discount Value and the
+     * subtotal. A product coupon discounts only the lines its scope covers, per unit and up to its
+     * Limit Quantity Usage across all of them (0 = every unit); the second element holds each such
+     * line's share, keyed as $lines is, so tax can be taken off exactly those lines.
+     *
+     * @param   array<int|string, object{product_id: int, quantity: float, unit_price: float}>  $lines
+     *
+     * @return  array{0: float, 1: array<int|string, float>}
+     */
+    public function calculateDiscount(object $coupon, array $lines, float $subtotal): array
+    {
+        $type   = (string) ($coupon->value_type ?? '');
+        $value  = max(0.0, (float) ($coupon->value ?? 0));
+        $shares = [];
+
+        if (\in_array($type, ['fixed_product', 'percentage_product'], true)) {
+            $eligible  = array_flip($this->getEligibleProductIds($coupon, array_map(static fn ($line) => (int) $line->product_id, $lines)));
+            $limit     = max(0, (int) ($coupon->max_quantity ?? 0));
+            $remaining = $limit;
+
+            // The quantity limit goes to covered lines in the order they appear; a free line earns
+            // nothing, so it uses up none of it.
+            foreach ($lines as $key => $line) {
+                $qty  = (float) $line->quantity;
+                $unit = (float) $line->unit_price;
+
+                if (!isset($eligible[(int) $line->product_id]) || $qty <= 0 || $unit <= 0 || ($limit > 0 && $remaining <= 0)) {
+                    continue;
+                }
+
+                if ($limit > 0) {
+                    $qty = min($qty, $remaining);
+                    $remaining -= $qty;
+                }
+
+                $perUnit      = $type === 'percentage_product' ? $unit * $value / 100 : $value;
+                $shares[$key] = min($perUnit, $unit) * $qty;
+            }
+
+            $discount = array_sum($shares);
+        } else {
+            $discount = str_starts_with($type, 'percentage') ? $subtotal * $value / 100 : $value;
+        }
+
+        $maxValue = (float) ($coupon->max_value ?? 0);
+        $capped   = max(0.0, min($discount, $subtotal, $maxValue > 0 ? $maxValue : PHP_FLOAT_MAX));
+
+        if ($capped < $discount) {
+            $shares = array_map(static fn (float $share): float => $share * $capped / $discount, $shares);
+        }
+
+        return [$capped, $shares];
+    }
+
+    private function hasProductScope(object $coupon): bool
+    {
+        return !empty($coupon->products) || !empty($coupon->product_category) || !empty($coupon->brand_ids);
+    }
+
+    /** @return int[] */
+    private function csvIds(string $csv): array
+    {
+        return array_values(array_filter(array_map('intval', explode(',', $csv))));
     }
 
     /**

@@ -4010,12 +4010,14 @@ class OrderModel extends AdminModel
         $couponModel->init();
 
         $subtotal = (float) $order->order_subtotal;
+        $lines    = $this->couponLines($this->getOrderItems((string) $order->order_id));
 
         $context                   = new \stdClass();
         $context->order_id         = $order->order_id;
         $context->subtotal         = $subtotal;
         $context->order_subtotal   = $subtotal;
         $context->subtotal_ex_tax  = (float) ($order->order_subtotal_ex_tax ?? $subtotal);
+        $context->product_ids      = array_map(static fn (object $line): int => $line->product_id, array_values($lines));
 
         if (!$couponModel->isAdminValid($context)) {
             return [false, $couponModel->getError() ?: Text::_('COM_J2COMMERCE_COUPON_NOT_VALID')];
@@ -4024,20 +4026,17 @@ class OrderModel extends AdminModel
         $valueType = (string) ($coupon->value_type ?? '');
         $value     = (float) ($coupon->value ?? 0);
 
-        $discount = str_starts_with($valueType, 'percentage')
-            ? $subtotal * ($value / 100)
-            : min($value, $subtotal);
-
-        $maxValue = (float) ($coupon->max_value ?? 0);
-
-        if ($maxValue > 0) {
-            $discount = min($discount, $maxValue);
-        }
-
-        $discount = round(min($discount, $subtotal), 2);
+        [$discount, $shares] = $couponModel->calculateDiscount($coupon, $lines, $subtotal);
+        $discount            = round($discount, 2);
 
         if ($discount <= 0) {
             return [false, Text::_('COM_J2COMMERCE_COUPON_NOT_APPLICABLE')];
+        }
+
+        $productShares = [];
+
+        foreach ($shares as $key => $share) {
+            $productShares[$lines[$key]->product_id] = ($productShares[$lines[$key]->product_id] ?? 0.0) + $share;
         }
 
         $this->removeDiscountsByType($order->order_id, 'coupon');
@@ -4049,10 +4048,93 @@ class OrderModel extends AdminModel
             'discount_value'      => (string) $value,
             'discount_value_type' => $valueType,
             'discount_amount'     => $discount,
+            'discount_params'     => $productShares ? json_encode(['product_shares' => $productShares]) : '{}',
         ]);
         $this->syncOrderDiscountTotal($order->order_id);
 
         return [true, Text::_('COM_J2COMMERCE_COUPON_APPLIED_SUCCESSFULLY')];
+    }
+
+    /**
+     * Each order line's share of the order's product coupons, keyed by orderitem id. Read from the
+     * per-product split each coupon row recorded when it was applied, scaled to the amount the row
+     * took off and divided among that product's lines by value; a product no longer on the order
+     * keeps no share, so its money is spread with the rest.
+     *
+     * @return  array<int, float>
+     */
+    private function productCouponLineShares(string $orderId, array $orderItems): array
+    {
+        $db    = $this->getDatabase();
+        $type  = 'coupon';
+        $query = $db->getQuery(true)
+            ->select($db->quoteName(['discount_amount', 'discount_params']))
+            ->from($db->quoteName('#__j2commerce_orderdiscounts'))
+            ->where($db->quoteName('order_id') . ' = :orderId')
+            ->where($db->quoteName('discount_type') . ' = :type')
+            ->bind(':orderId', $orderId)
+            ->bind(':type', $type);
+
+        $productShares = [];
+
+        foreach ($db->setQuery($query)->loadObjectList() as $row) {
+            $params = json_decode((string) $row->discount_params, true);
+            $split  = \is_array($params) && \is_array($params['product_shares'] ?? null) ? $params['product_shares'] : [];
+            $sum    = array_sum(array_map('floatval', $split));
+
+            foreach ($sum > 0 ? $split : [] as $productId => $amount) {
+                $productShares[(int) $productId] = ($productShares[(int) $productId] ?? 0.0) + (float) $amount * (float) $row->discount_amount / $sum;
+            }
+        }
+
+        if (!$productShares) {
+            return [];
+        }
+
+        $productValue = [];
+
+        foreach ($orderItems as $item) {
+            $productValue[(int) $item->product_id] = ($productValue[(int) $item->product_id] ?? 0.0) + max(0.0, (float) $item->orderitem_finalprice);
+        }
+
+        $lineShares = [];
+
+        foreach ($orderItems as $item) {
+            $productId = (int) $item->product_id;
+            $amount    = max(0.0, (float) $item->orderitem_finalprice);
+
+            if (isset($productShares[$productId]) && ($productValue[$productId] ?? 0) > 0) {
+                $lineShares[(int) $item->j2commerce_orderitem_id] = min($amount, $productShares[$productId] * $amount / $productValue[$productId]);
+            }
+        }
+
+        return $lineShares;
+    }
+
+    /**
+     * Order items in the shape CouponModel::calculateDiscount() reads, keyed by orderitem id.
+     *
+     * @return  array<int, object>
+     */
+    private function couponLines(array $orderItems): array
+    {
+        $lines = [];
+
+        foreach ($orderItems as $item) {
+            $qty = (float) $item->orderitem_quantity;
+
+            if ($qty <= 0) {
+                continue;
+            }
+
+            $lines[(int) $item->j2commerce_orderitem_id] = (object) [
+                'product_id' => (int) $item->product_id,
+                'quantity'   => $qty,
+                'unit_price' => (float) $item->orderitem_finalprice / $qty,
+            ];
+        }
+
+        return $lines;
     }
 
     /**
@@ -4175,7 +4257,7 @@ class OrderModel extends AdminModel
             'user_id'                 => (int) ($order->user_id ?? 0),
             'discount_amount'         => number_format((float) $data['discount_amount'], 5, '.', ''),
             'discount_tax'            => '0.00000',
-            'discount_params'         => '{}',
+            'discount_params'         => $data['discount_params'] ?? '{}',
         ];
 
         $this->getDatabase()->insertObject('#__j2commerce_orderdiscounts', $row, 'j2commerce_orderdiscount_id');
@@ -4339,6 +4421,18 @@ class OrderModel extends AdminModel
             ? max(0.0, $itemSubtotal - $priceReducingDiscount) / $itemSubtotal
             : 1.0;
 
+        // A product coupon's money stays on the lines it covers; the rest of the price-reducing
+        // discount is spread by line value, as CartOrder::recalculateTaxAfterDiscounts() does.
+        // The spread goes by what each line has left after its product coupon, so none of it lands
+        // on a line the coupon already took to zero.
+        $lineShares = $this->productCouponLineShares($orderId, $orderItems);
+        $spread     = max(0.0, $priceReducingDiscount - array_sum($lineShares));
+        $leftTotal  = 0.0;
+
+        foreach ($orderItems as $item) {
+            $leftTotal += max(0.0, (float) $item->orderitem_finalprice - ($lineShares[(int) $item->j2commerce_orderitem_id] ?? 0.0));
+        }
+
         $taxRates = [];
 
         foreach ($orderItems as $item) {
@@ -4370,7 +4464,12 @@ class OrderModel extends AdminModel
                     $lineTax = $isIncludingTax
                         ? $lineAmount * $totalPct / (100 + $totalPct)
                         : $lineAmount * ($totalPct / 100);
-                    $lineTax *= $discountRatio;
+                    if ($lineShares) {
+                        $left = max(0.0, $lineAmount - ($lineShares[(int) $item->j2commerce_orderitem_id] ?? 0.0));
+                        $lineTax *= max(0.0, $left - ($leftTotal > 0 ? $spread * $left / $leftTotal : 0.0)) / $lineAmount;
+                    } else {
+                        $lineTax *= $discountRatio;
+                    }
 
                     foreach ($ratesets as $rate) {
                         $pct     = (float) ($rate->rate ?? $rate->tax_percent ?? 0);
