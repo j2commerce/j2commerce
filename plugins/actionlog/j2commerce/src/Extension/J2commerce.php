@@ -17,6 +17,7 @@ namespace J2Commerce\Plugin\Actionlog\J2commerce\Extension;
 // phpcs:enable PSR1.Files.SideEffects
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
+use Joomla\Application\SessionAwareWebApplicationInterface;
 use Joomla\CMS\Cache\CacheController;
 use Joomla\CMS\Cache\CacheControllerFactoryInterface;
 use Joomla\CMS\Factory;
@@ -48,6 +49,11 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     /** Minutes during which repeat notifications for the same event are suppressed. */
     private const NOTIFICATION_THROTTLE_MINUTES = 5;
+
+    /** Cart audit rows one session may write per window; later cart events in that window are not logged. */
+    private const MAX_CART_LOGS_PER_WINDOW = 50;
+
+    private const CART_LOG_WINDOW_SECONDS = 3600;
 
     private const PRIORITY_BROWSE   = 1;
     private const PRIORITY_ACTION   = 2;
@@ -132,7 +138,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onAfterAddToCart(Event $event): void
     {
-        if (!$this->params->get('log_cart_events', 1)) {
+        if (!$this->shouldLogCartEvent()) {
             return;
         }
 
@@ -154,7 +160,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onAfterRemoveFromCart(Event $event): void
     {
-        if (!$this->params->get('log_cart_events', 1)) {
+        if (!$this->shouldLogCartEvent()) {
             return;
         }
 
@@ -174,7 +180,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onAfterUpdateCartQuantity(Event $event): void
     {
-        if (!$this->params->get('log_cart_events', 1)) {
+        if (!$this->shouldLogCartEvent()) {
             return;
         }
 
@@ -196,7 +202,7 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
 
     public function onAfterClearCart(Event $event): void
     {
-        if (!$this->params->get('log_cart_events', 1)) {
+        if (!$this->shouldLogCartEvent()) {
             return;
         }
 
@@ -685,6 +691,39 @@ final class J2commerce extends ActionLogPlugin implements SubscriberInterface
         $app = $this->getApplication();
 
         return $app->isClient('administrator') || $app->isClient('api');
+    }
+
+    private function shouldLogCartEvent(): bool
+    {
+        if (!$this->params->get('log_cart_events', 1)) {
+            return false;
+        }
+
+        $app = $this->getApplication();
+
+        // The cap covers storefront visitors only: staff and API writes stay fully audited, and non-web apps (CLI) are exempt.
+        if ($this->isAdminOrApiClient() || !$app instanceof SessionAwareWebApplicationInterface) {
+            return true;
+        }
+
+        $session = $app->getSession();
+        $now     = time();
+        $start   = (int) $session->get('plg_actionlog_j2commerce.cart_window_start', 0);
+        $count   = (int) $session->get('plg_actionlog_j2commerce.cart_window_count', 0);
+
+        if ($now - $start >= self::CART_LOG_WINDOW_SECONDS) {
+            $start = $now;
+            $count = 0;
+        }
+
+        if ($count >= self::MAX_CART_LOGS_PER_WINDOW) {
+            return false;
+        }
+
+        $session->set('plg_actionlog_j2commerce.cart_window_start', $start);
+        $session->set('plg_actionlog_j2commerce.cart_window_count', $count + 1);
+
+        return true;
     }
 
     private function describeIds(array $pks): string
