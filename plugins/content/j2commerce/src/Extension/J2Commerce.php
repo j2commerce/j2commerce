@@ -73,6 +73,15 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
     /** Articles whose J2Commerce tab switch changed the product's enabled flag in the current save. */
     private array $tabChangedEnabled = [];
 
+    /** Full article attribs captured in onContentBeforeSave(), keyed by the table being saved. */
+    private ?\WeakMap $pendingAttribs = null;
+
+    /** Article and category access levels for render-path lookups, keyed by article id. */
+    private array $articleAccess = [];
+
+    /** Category defaults that the product save reads as single values. */
+    private const CATEGORY_SCALAR_KEYS = ['default_taxprofile_id', 'default_manufacturer_id', 'default_visibility', 'default_product_type'];
+
     /**
      * Shortcode option → FileLayout ID mapping for card-style (list) rendering.
      *
@@ -353,18 +362,10 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
         // Handle article forms (T1: include frontend form name 'com_content.form')
         if (\in_array($formName, ['com_content.article', 'com_content.form'], true)) {
             // T10: category restriction gate (empty list = allow all)
-            $restrictTo = $this->params->get('restrict_to_categories', '');
-            if (!empty($restrictTo)) {
-                $allowed = array_filter(array_map('intval', (array) $restrictTo));
-                if (!empty($allowed)) {
-                    $catid = (int) ($data->catid ?? 0);
-                    if ($catid === 0) {
-                        $catid = $this->getApplication()->getInput()->getInt('catid', 0);
-                    }
-                    if ($catid > 0 && !\in_array($catid, $allowed, true)) {
-                        return;
-                    }
-                }
+            $catid = (int) ($data->catid ?? 0) ?: $this->getApplication()->getInput()->getInt('catid', 0);
+
+            if ($catid > 0 && !$this->isCategoryAllowed($catid)) {
+                return;
             }
 
             // T4: ACL gate for site client
@@ -397,6 +398,14 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
         }
     }
 
+    /** The restrict_to_categories setting: an empty list allows every category. */
+    private function isCategoryAllowed(int $catid): bool
+    {
+        $allowed = array_filter(array_map('intval', (array) $this->params->get('restrict_to_categories', '')));
+
+        return $allowed === [] || \in_array($catid, $allowed, true);
+    }
+
     /**
      * Check whether the current user may edit a frontend article's product data.
      *
@@ -408,7 +417,7 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
      *
      * @since   6.2.3
      */
-    private function canEditFrontend(int $articleId): bool
+    private function canEditFrontend(int $articleId, int $catid = 0): bool
     {
         $identity = $this->getApplication()->getIdentity();
 
@@ -435,9 +444,9 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
             $result = false;
         }
 
-        $catid = $articleId === 0
-            ? $this->getApplication()->getInput()->getInt('catid', 0)
-            : 0;
+        if ($catid === 0 && $articleId === 0) {
+            $catid = $this->getApplication()->getInput()->getInt('catid', 0);
+        }
 
         $event = J2CommerceHelper::plugin()->event(
             'ArticleProductACL',
@@ -532,7 +541,7 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
     {
         $item = $event->getItem();
 
-        if (!\is_object($item)) {
+        if (!\is_object($item) || ($item->extension ?? '') !== 'com_content') {
             return;
         }
 
@@ -547,6 +556,13 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
         if ($j2ParamsRaw === null || !\is_array($j2ParamsRaw)) {
             return;
         }
+
+        $j2ParamsRaw = array_filter(
+            $j2ParamsRaw,
+            static fn ($value, $key): bool => \is_string($key) && preg_match('/^[a-z0-9_]+$/i', $key)
+                && (\is_scalar($value) || (\is_array($value) && !\in_array($key, self::CATEGORY_SCALAR_KEYS, true))),
+            ARRAY_FILTER_USE_BOTH
+        );
 
         // Merge into the category params that will be stored.
         // Result: {"j2commerce": {"display_use_global": "1", ...}}
@@ -601,7 +617,6 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
         }
 
         $data = $event->getItem();
-        $app  = $this->getApplication();
 
         // Record the stored state so onContentAfterSave() can tell whether this save changed it.
         $articleId = (int) ($data->id ?? 0);
@@ -620,8 +635,9 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
             }
         }
 
-        // Store full attribs for later processing
-        $app->getInput()->set('j2commerce_all_attribs', $data->attribs ?? '', 'RAW');
+        // Only a save that passed through here carries tab data to onContentAfterSave() (batch move/copy does not).
+        $this->pendingAttribs ??= new \WeakMap();
+        $this->pendingAttribs[$data] = (string) ($data->attribs ?? '');
 
         // Remove j2commerce data from attribs before article save
         $allAttribs = json_decode($data->attribs ?? '{}');
@@ -664,24 +680,33 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        $this->saveArticleProductTab($data, $articleId);
+        $this->saveArticleProductTab($data, $articleId, $isNew);
         $this->mirrorArticleStateOnSave($articleId, (int) ($data->state ?? 0), $isNew);
     }
 
     /** Applies the J2Commerce tab posted with the article edit form. */
-    private function saveArticleProductTab(object $data, int $articleId): void
+    private function saveArticleProductTab(object $data, int $articleId, bool $isNew): void
     {
-        $app = $this->getApplication();
+        $app        = $this->getApplication();
+        $allAttribs = $this->pendingAttribs[$data] ?? null;
 
         // Save-path ACL guard: block crafted POST submissions from users without editproducts.
         // The tab is already hidden for these users, but this prevents bypassing the UI gate.
-        if (!J2CommerceHelper::canAccess('j2commerce.editproducts')) {
+        if ($allAttribs === null || !J2CommerceHelper::canAccess('j2commerce.editproducts')) {
             return;
         }
 
-        // Get stored attribs
-        $allAttribs = $app->getInput()->get('j2commerce_all_attribs', '', 'RAW');
-        $attribs    = json_decode($allAttribs);
+        unset($this->pendingAttribs[$data]);
+
+        // The form-time gates in onContentPrepareForm() see no article data on a save request.
+        $catid = (int) ($data->catid ?? 0);
+
+        if (!$this->isCategoryAllowed($catid)
+            || ($app->isClient('site') && (!$this->params->get('allow_frontend_product_edit', 0) || !$this->canEditFrontend($isNew ? 0 : $articleId, $catid)))) {
+            return;
+        }
+
+        $attribs = json_decode($allAttribs);
 
         if (!isset($attribs->j2commerce)) {
             return;
@@ -740,7 +765,6 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
             }
 
             // Reset IDs for new product
-            $j2data->j2commerce_product_id        = null;
             $j2data->j2commerce_variant_id        = null;
             $j2data->j2commerce_productimage_id   = null;
             if (isset($j2data->quantity)) {
@@ -749,16 +773,15 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
             unset($j2data->item_options);
         }
 
-        // Set product source information
-        $j2data->product_source    = 'com_content';
-        $j2data->product_source_id = $articleId;
+        // The product key comes from this article, never from the form; ProductService scopes the child keys to it.
+        $j2data->j2commerce_product_id = $existingProduct->j2commerce_product_id ?? null;
+        $j2data->product_source        = 'com_content';
+        $j2data->product_source_id     = $articleId;
 
         // First save of a brand-new product: apply category-level defaults,
         // falling back to global config. Create-only — values explicitly chosen
         // by the user (e.g. "Not Taxable" = taxprofile 0) are left unchanged.
         if (!$existingProduct) {
-            $catid = (int) ($data->catid ?? 0);
-
             if (empty($j2data->taxprofile_id)) {
                 $defaultTaxprofileId = $this->resolveDefaultTaxprofileId($catid);
                 if ($defaultTaxprofileId > 0) {
@@ -2181,15 +2204,30 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
         return $validUp && $validDown;
     }
 
-    /**
-     * Get full product by source using centralized ProductHelper.
-     *
-     * @since 6.0.0
-     * @since 6.0.8 Uses centralized ProductHelper::getFullProductBySource()
-     */
+    /** Render-path lookup: only for viewers whose access levels cover the article and its category. */
     private function getProductBySource(string $source, int $sourceId): ?object
     {
-        return ProductHelper::getFullProductBySource($source, $sourceId);
+        return $this->canViewArticle($sourceId) ? ProductHelper::getFullProductBySource($source, $sourceId) : null;
+    }
+
+    /** com_content lists restricted articles when show_noauth is on, so the view levels are checked here. */
+    private function canViewArticle(int $articleId): bool
+    {
+        if (!isset($this->articleAccess[$articleId])) {
+            $db    = $this->getDatabase();
+            $query = $db->getQuery(true)
+                ->select($db->quoteName(['c.access', 'cat.access'], ['article_access', 'category_access']))
+                ->from($db->quoteName('#__content', 'c'))
+                ->join('LEFT', $db->quoteName('#__categories', 'cat'), $db->quoteName('cat.id') . ' = ' . $db->quoteName('c.catid'))
+                ->where($db->quoteName('c.id') . ' = :id')
+                ->bind(':id', $articleId, ParameterType::INTEGER);
+            $this->articleAccess[$articleId] = $db->setQuery($query)->loadRow() ?: [];
+        }
+
+        $levels = $this->getApplication()->getIdentity()?->getAuthorisedViewLevels() ?? [1];
+        $access = $this->articleAccess[$articleId];
+
+        return $access !== [] && \in_array((int) $access[0], $levels, true) && ($access[1] === null || \in_array((int) $access[1], $levels, true));
     }
 
     /**
