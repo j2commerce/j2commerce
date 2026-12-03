@@ -205,8 +205,10 @@ class HtmlView extends BaseHtmlView
                 continue;
             }
 
-            // The quick-icon layout escapes these values; the link schemes are checked here.
-            unset($entry['onclick']);
+            // The label is `text` from here on: `name` was either copied into it above or is a
+            // plugin identifier, and the layout prints both, so keeping it doubles the label.
+            // The layout escapes the remaining values; the link schemes are checked here.
+            unset($entry['name'], $entry['onclick']);
             $entry['link'] = J2htmlHelper::allowedLink((string) ($entry['link'] ?? ''));
 
             if ($entry['link'] === '') {
