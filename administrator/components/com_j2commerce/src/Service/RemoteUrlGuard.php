@@ -104,7 +104,12 @@ final class RemoteUrlGuard
                 : [];
 
             if ($maxBytes > 0) {
+                // MAXFILESIZE refuses a declared oversize body up front; the progress callback aborts
+                // an undeclared (chunked) one once it passes the cap. Its count includes the response
+                // headers (the transport sets CURLOPT_HEADER), hence the slack.
                 $curl[CURLOPT_MAXFILESIZE_LARGE] = $maxBytes;
+                $curl[CURLOPT_NOPROGRESS]        = false;
+                $curl[CURLOPT_XFERINFOFUNCTION]  = static fn ($ch, int $downTotal, int $downNow): int => $downNow > $maxBytes + 65536 ? 1 : 0;
             }
 
             try {
