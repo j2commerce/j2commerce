@@ -285,14 +285,19 @@ final class OverrideRegistry
                 $tmplFolder = self::getPrimaryTmplFolder($pluginElement);
             }
 
-            $base = Path::clean(JPATH_PLUGINS . '/j2commerce/' . $pluginElement . '/tmpl/' . $tmplFolder);
+            if (!self::isSafeRelativePath($tmplFolder)) {
+                return '';
+            }
+
+            $root = Path::clean(JPATH_PLUGINS . '/j2commerce/' . $pluginElement . '/tmpl');
+            $base = Path::clean($root . '/' . $tmplFolder);
         } else {
-            $base = Path::clean(JPATH_ROOT . '/components/com_j2commerce/layouts/' . $pluginElement);
+            $root = $base = Path::clean(JPATH_ROOT . '/components/com_j2commerce/layouts/' . $pluginElement);
         }
 
         $path = Path::clean($base . '/' . $relativePath);
 
-        return self::isConfinedTo($path, $base) ? $path : '';
+        return self::isConfinedTo($path, $base) && self::isConfinedTo($path, $root) ? $path : '';
     }
 
     /** Rejects the two shapes a caller-supplied relative path segment can use to escape its base directory. */

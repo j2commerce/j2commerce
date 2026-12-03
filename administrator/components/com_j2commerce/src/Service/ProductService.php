@@ -31,6 +31,8 @@ use Joomla\CMS\Factory;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Factory\MVCFactoryInterface;
 use Joomla\CMS\Plugin\PluginHelper;
+use Joomla\Database\DatabaseInterface;
+use Joomla\Database\ParameterType;
 
 /**
  * Product Service Class
@@ -224,6 +226,10 @@ class ProductService
             $data = $this->objectToArray($data);
         }
 
+        if (!empty($data['product_source']) && !empty($data['product_source_id'])) {
+            $data['j2commerce_product_id'] = $this->sourceScopedProductId($data);
+        }
+
         $productType = $data['product_type'] ?? 'simple';
         $behavior    = $this->getBehavior($productType);
 
@@ -293,6 +299,7 @@ class ProductService
 
         // Update the product ID in data if new
         $data['j2commerce_product_id'] = $productTable->j2commerce_product_id;
+        $data                          = $this->scopeChildKeys($data, (int) $productTable->j2commerce_product_id);
 
         // Set the raw data in behavior for onAfterSave
         // Different behaviors have different methods for this
@@ -438,6 +445,143 @@ class ProductService
         if ($committed) {
             array_walk($events, static fn ($event) => self::syncSearchIndex($event));
         }
+    }
+
+    /** The product key for a source-bound save: the posted id only when that row belongs to the named source. */
+    private function sourceScopedProductId(array $data): ?int
+    {
+        $postedId = (int) ($data['j2commerce_product_id'] ?? 0);
+        $source   = (string) $data['product_source'];
+        $sourceId = (int) $data['product_source_id'];
+
+        $db    = Factory::getContainer()->get(DatabaseInterface::class);
+        $query = $db->getQuery(true)
+            ->select($db->quoteName('j2commerce_product_id'))
+            ->from($db->quoteName('#__j2commerce_products'))
+            ->where($db->quoteName('product_source') . ' = :source')
+            ->where($db->quoteName('product_source_id') . ' = :sourceId')
+            ->order($db->quoteName('j2commerce_product_id') . ' ASC')
+            ->bind(':source', $source)
+            ->bind(':sourceId', $sourceId, ParameterType::INTEGER);
+        $ids = array_map('intval', $db->setQuery($query)->loadColumn() ?: []);
+
+        return \in_array($postedId, $ids, true) ? $postedId : ($ids[0] ?? null);
+    }
+
+    /**
+     * Child-row keys in save data (master variant, quantities, image row, options, child variants)
+     * are kept only when the row belongs to this product; the behaviors bind them as primary keys.
+     */
+    private function scopeChildKeys(array $data, int $productId): array
+    {
+        $db = Factory::getContainer()->get(DatabaseInterface::class);
+
+        $query = $db->getQuery(true)
+            ->select($db->quoteName(['j2commerce_variant_id', 'is_master']))
+            ->from($db->quoteName('#__j2commerce_variants'))
+            ->where($db->quoteName('product_id') . ' = :productId')
+            ->bind(':productId', $productId, ParameterType::INTEGER);
+        $variants = array_map('intval', $db->setQuery($query)->loadAssocList('j2commerce_variant_id', 'is_master') ?: []);
+        $masterId = (int) (array_search(1, $variants, true) ?: 0);
+
+        $quantityIds = [];
+
+        if ($variants !== []) {
+            $query = $db->getQuery(true)
+                ->select($db->quoteName(['variant_id', 'j2commerce_productquantity_id']))
+                ->from($db->quoteName('#__j2commerce_productquantities'))
+                ->whereIn($db->quoteName('variant_id'), array_keys($variants));
+            $quantityIds = array_map('intval', $db->setQuery($query)->loadAssocList('variant_id', 'j2commerce_productquantity_id') ?: []);
+        }
+
+        $ownedIds = static function (string $table, string $key) use ($db, $productId): array {
+            $query = $db->getQuery(true)
+                ->select($db->quoteName($key))
+                ->from($db->quoteName($table))
+                ->where($db->quoteName('product_id') . ' = :productId')
+                ->bind(':productId', $productId, ParameterType::INTEGER);
+
+            return array_map('intval', $db->setQuery($query)->loadColumn() ?: []);
+        };
+
+        // An absent key leaves the row the behavior loads for this product in place; null would insert a new one.
+        unset($data['variant_id'], $data['is_master'], $data['j2commerce_variant_id']);
+
+        if ($masterId) {
+            $data['j2commerce_variant_id'] = $masterId;
+        }
+
+        if (empty($data['j2commerce_productimage_id'])
+            || !\in_array((int) $data['j2commerce_productimage_id'], $ownedIds('#__j2commerce_productimages', 'j2commerce_productimage_id'), true)) {
+            unset($data['j2commerce_productimage_id']);
+        }
+
+        if (isset($data['quantity']) && (\is_array($data['quantity']) || \is_object($data['quantity']))) {
+            $quantity = $this->objectToArray($data['quantity']);
+            unset($quantity['variant_id'], $quantity['j2commerce_productquantity_id']);
+            $data['quantity'] = $quantity;
+        }
+
+        if (!empty($data['item_options']) && (\is_array($data['item_options']) || \is_object($data['item_options']))) {
+            $optionIds            = $ownedIds('#__j2commerce_product_options', 'j2commerce_productoption_id');
+            $data['item_options'] = array_filter(
+                $this->objectToArray($data['item_options']),
+                static fn ($item): bool => \is_array($item) && (empty($item['j2commerce_productoption_id'])
+                    || \in_array((int) $item['j2commerce_productoption_id'], $optionIds, true))
+            );
+        }
+
+        if (isset($data['variable']) && (\is_array($data['variable']) || \is_object($data['variable']))) {
+            $children = [];
+
+            foreach ($this->objectToArray($data['variable']) as $key => $item) {
+                if (!\is_array($item)) {
+                    continue;
+                }
+
+                $variantId = (int) ($item['j2commerce_variant_id'] ?? 0) ?: (int) $key;
+
+                // The variant key and any posted id must name the same child of this product.
+                if (($variants[$variantId] ?? 1) !== 0 || ((string) $key !== (string) $variantId && (int) $key > 0)) {
+                    continue;
+                }
+
+                $quantityId = $quantityIds[$variantId] ?? 0;
+
+                if (isset($item['quantity']) && \is_array($item['quantity'])) {
+                    $item['quantity']['j2commerce_productquantity_id'] = $quantityId;
+                    unset($item['quantity']['variant_id']);
+                }
+
+                if (\array_key_exists('j2commerce_productquantity_id', $item)) {
+                    $item['j2commerce_productquantity_id'] = $quantityId;
+                }
+
+                unset($item['product_id'], $item['is_master']);
+                $item['j2commerce_variant_id'] = $variantId;
+                $children[$variantId]          = $item;
+            }
+
+            $data['variable'] = $children;
+        }
+
+        if (!empty($data['deleted_options'])) {
+            $deleted                 = array_map('intval', explode(',', (string) $data['deleted_options']));
+            $data['deleted_options'] = implode(',', array_intersect($deleted, $ownedIds('#__j2commerce_product_options', 'j2commerce_productoption_id')));
+        }
+
+        if (!empty($data['files']) && (\is_array($data['files']) || \is_object($data['files']))) {
+            $fileIds       = $ownedIds('#__j2commerce_productfiles', 'j2commerce_productfile_id');
+            $data['files'] = $this->objectToArray($data['files']);
+
+            foreach ($data['files'] as $n => $file) {
+                if (\is_array($file) && !\in_array((int) ($file['id'] ?? 0), $fileIds, true)) {
+                    unset($data['files'][$n]['id']);
+                }
+            }
+        }
+
+        return $data;
     }
 
     /**
