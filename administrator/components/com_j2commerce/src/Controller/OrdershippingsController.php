@@ -23,6 +23,10 @@ use Joomla\CMS\MVC\Controller\AdminController;
 */
 class OrdershippingsController extends AdminController
 {
+    use WriteAccessTrait;
+
+    protected string $writeAction = 'j2commerce.editorders';
+
     /**
     * Constructor
     *

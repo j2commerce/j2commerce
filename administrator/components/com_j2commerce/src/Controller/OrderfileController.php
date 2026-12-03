@@ -14,6 +14,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Controller;
 
 \defined('_JEXEC') or die;
 
+use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderUploadHelper;
 use Joomla\CMS\Application\CMSApplicationInterface;
 use Joomla\CMS\Factory;
@@ -39,7 +40,7 @@ class OrderfileController extends BaseController
 
         $user = $app->getIdentity();
 
-        if (!$user || !$user->authorise('core.edit', 'com_j2commerce')) {
+        if (!$user || !$user->authorise('core.edit', 'com_j2commerce') || !J2CommerceHelper::canAccess('j2commerce.vieworders')) {
             $this->fail($app, 403, 'COM_J2COMMERCE_ORDER_FILE_ACCESS_DENIED');
         }
 
