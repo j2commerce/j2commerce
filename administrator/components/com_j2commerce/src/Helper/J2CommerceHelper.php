@@ -1171,9 +1171,9 @@ class J2CommerceHelper extends ContentHelper
      * Costs one uncached query per call — fine for the single-order views that call it, an N+1
      * if it is ever adopted by a list.
      */
-    public static function getPaymentInstructions(object $order): string
+    public static function getPaymentInstructions(object $order, ?string $element = null): string
     {
-        $element = (string) ($order->orderpayment_type ?? '');
+        $element ??= (string) ($order->orderpayment_type ?? '');
         $raw     = (string) ($order->order_params ?? '');
 
         if ($element === '' || $raw === '' || !str_starts_with($element, 'payment_')) {

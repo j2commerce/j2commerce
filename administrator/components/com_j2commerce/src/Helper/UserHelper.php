@@ -14,6 +14,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Helper;
 
 \defined('_JEXEC') or die;
 
+use Joomla\CMS\Application\ApplicationHelper;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
@@ -340,7 +341,15 @@ class UserHelper
         $user->email    = $details['email'] ?? '';
         $user->groups   = [$defaultUserGroup];
 
-        $autoregister = $details['autoregister'] ?? $config->get('autoregister', 1);
+        $useractivation = (int) $config->get('useractivation', 0);
+        $autoregister   = $details['autoregister'] ?? $config->get('autoregister', 1);
+
+        // Self or admin activation, as com_users registration does it: the saved account stays
+        // blocked until the emailed link is followed (and, for admin activation, approved).
+        if ($autoregister && \in_array($useractivation, [1, 2], true)) {
+            $user->activation = ApplicationHelper::getHash(JoomlaUserHelper::genRandomPassword());
+            $user->block      = 1;
+        }
 
         Factory::getApplication()->getDispatcher()->dispatch(
             'onJ2CommerceBeforeRegisterUserSave',
@@ -360,8 +369,6 @@ class UserHelper
             $params->set('tmp_user', true);
             $user->params = $params->toString();
         }
-
-        $useractivation = (int) $config->get('useractivation', 0);
 
         if ($sendMail) {
             self::sendRegistrationEmail($user, $details, $useractivation);
@@ -391,14 +398,14 @@ class UserHelper
         $sitename = $config->get('sitename');
         $mailfrom = $config->get('mailfrom');
         $fromname = $config->get('fromname');
-        $siteURL  = Uri::base();
+        $siteURL  = EmailHelper::emailSiteRoots()[0] . '/';
 
         $subject = Text::sprintf('COM_J2COMMERCE_ACCOUNT_DETAILS', $name, $sitename);
         $subject = html_entity_decode($subject, ENT_QUOTES, 'UTF-8');
 
         $sendPassword = (int) $usersConfig->get('sendpassword', 0);
 
-        if ($useractivation === 1) {
+        if (\in_array($useractivation, [1, 2], true) && (string) $activation !== '') {
             $activationLink = $siteURL . 'index.php?option=com_users&task=registration.activate&token=' . $activation;
             $message        = Text::sprintf(
                 'COM_J2COMMERCE_SEND_MSG_ACTIVATE',

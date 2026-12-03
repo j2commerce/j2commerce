@@ -2665,6 +2665,42 @@ class ProductHelper
      }*/
 
     /**
+     * Each multi-value selection (checkbox) as a list of distinct scalar values: digit strings
+     * become ids, non-positive ids, empty and nested values are dropped, other strings are kept.
+     */
+    public static function normalizeOptionSelection(array $options): array
+    {
+        foreach ($options as $productOptionId => $optionValue) {
+            if (!\is_array($optionValue)) {
+                continue;
+            }
+
+            $values = [];
+
+            foreach ($optionValue as $value) {
+                $value = \is_scalar($value) ? trim((string) $value) : '';
+
+                if ($value !== '') {
+                    $values[] = ctype_digit($value) ? (int) $value : $value;
+                }
+            }
+
+            $options[$productOptionId] = array_values(array_unique(
+                array_filter($values, static fn (int|string $value): bool => !\is_int($value) || $value > 0),
+                SORT_REGULAR
+            ));
+        }
+
+        return array_filter($options);
+    }
+
+    /** A unit price plus its option modifiers: options never take it below zero, or below a negative base. */
+    public static function priceWithOptions(float $price, float $optionPrice): float
+    {
+        return max(min($price, 0.0), $price + $optionPrice);
+    }
+
+    /**
      * Calculate option price and weight adjustments.
      *
      * @param   array  $options    Selected options (productoption_id => option_value).
@@ -2680,7 +2716,7 @@ class ProductHelper
         $optionWeight = 0.0;
         $optionData   = [];
 
-        foreach ($options as $productOptionId => $optionValue) {
+        foreach (self::normalizeOptionSelection($options) as $productOptionId => $optionValue) {
             $productOption = self::getCartProductOptions((int) $productOptionId, $productId);
 
             if (!$productOption) {
@@ -2729,7 +2765,7 @@ class ProductHelper
                     ];
                 }
             } elseif ($type === 'checkbox' && \is_array($optionValue)) {
-                foreach ($optionValue as $productOptionValueId) {
+                foreach (array_unique(array_map('intval', $optionValue)) as $productOptionValueId) {
                     $productOptionValue = self::getCartProductOptionValues(
                         (int) $productOption->j2commerce_productoption_id,
                         (int) $productOptionValueId

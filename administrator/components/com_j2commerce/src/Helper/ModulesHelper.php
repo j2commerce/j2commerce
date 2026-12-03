@@ -17,6 +17,8 @@ namespace J2Commerce\Component\J2commerce\Administrator\Helper;
 use Joomla\CMS\Document\HtmlDocument;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Helper\ModuleHelper;
+use Joomla\Database\DatabaseInterface;
+use Joomla\Database\ParameterType;
 
 /**
  * Modules helper class for J2Commerce.
@@ -228,40 +230,40 @@ class ModulesHelper
             return null;
         }
 
-        // Get all loaded modules and search by title
-        // Note: This iterates through all positions to find the module
-        $app = Factory::getApplication();
-
-        // Get all module positions from the document
-        $positions = [];
-
-        try {
-            $document = $app->getDocument();
-
-            if ($document instanceof \Joomla\CMS\Document\HtmlDocument) {
-                // Get buffer to find module positions - this is a simplified approach
-                // In practice, we rely on getModule() working correctly
-            }
-        } catch (\Exception $e) {
-            return null;
-        }
-
-        // The most reliable way is to query the database directly
-        $db    = Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
-        $query = $db->getQuery(true);
-
+        $app      = Factory::getApplication();
+        $db       = Factory::getContainer()->get(DatabaseInterface::class);
         $clientId = $app->isClient('administrator') ? 1 : 0;
+        $levels   = $app->getIdentity()?->getAuthorisedViewLevels() ?: [1];
+        $now      = Factory::getDate()->toSql();
 
-        $query->select('*')
+        // Core's ModuleHelper::getModuleList() visibility rules except menu assignment, which a
+        // lookup by title ignores: view level, publish window and, on a multilingual site, language.
+        $query = $db->getQuery(true)
+            ->select($db->quoteName(['id', 'title', 'module', 'position', 'content', 'showtitle', 'params']))
             ->from($db->quoteName('#__modules'))
             ->where($db->quoteName('title') . ' = :title')
             ->where($db->quoteName('published') . ' = 1')
             ->where($db->quoteName('client_id') . ' = :clientId')
+            ->whereIn($db->quoteName('access'), $levels)
+            ->where('(' . $db->quoteName('publish_up') . ' IS NULL OR ' . $db->quoteName('publish_up') . ' <= :publishUp)')
+            ->where('(' . $db->quoteName('publish_down') . ' IS NULL OR ' . $db->quoteName('publish_down') . ' >= :publishDown)')
             ->bind(':title', $title)
-            ->bind(':clientId', $clientId, \Joomla\Database\ParameterType::INTEGER);
+            ->bind(':clientId', $clientId, ParameterType::INTEGER)
+            ->bind(':publishUp', $now)
+            ->bind(':publishDown', $now)
+            ->order($db->quoteName('ordering'))
+            ->setLimit(1);
 
-        $db->setQuery($query);
-        $module = $db->loadObject();
+        if ($app->isClient('site') && $app->getLanguageFilter()) {
+            $query->whereIn($db->quoteName('language'), [$app->getLanguage()->getTag(), '*'], ParameterType::STRING);
+        }
+
+        $module = $db->setQuery($query)->loadObject();
+
+        if ($module) {
+            $module->name  = substr($module->module, 4);
+            $module->style = null;
+        }
 
         return $module ?: null;
     }

@@ -483,8 +483,8 @@ class Simple implements ProductApiHandlerInterface
                     $defaultSelectedOptions,
                     $product->j2commerce_product_id
                 );
-                $product->pricing->base_price = $product->pricing->base_price + $productOptionData['option_price'];
-                $product->pricing->price      = $product->pricing->price + $productOptionData['option_price'];
+                $product->pricing->base_price = ProductHelper::priceWithOptions((float) $product->pricing->base_price, (float) $productOptionData['option_price']);
+                $product->pricing->price      = ProductHelper::priceWithOptions((float) $product->pricing->price, (float) $productOptionData['option_price']);
             } catch (\Exception $e) {
                 // Do nothing
             }
@@ -530,8 +530,8 @@ class Simple implements ProductApiHandlerInterface
 
         if (\count($selectedProductOptions)) {
             $productOptionData = $productHelper->getOptionPrice($selectedProductOptions, $product->j2commerce_product_id);
-            $basePrice         = $pricing->base_price + $productOptionData['option_price'];
-            $price             = $pricing->price + $productOptionData['option_price'];
+            $basePrice         = ProductHelper::priceWithOptions((float) $pricing->base_price, (float) $productOptionData['option_price']);
+            $price             = ProductHelper::priceWithOptions((float) $pricing->price, (float) $productOptionData['option_price']);
         } else {
             $basePrice = $pricing->base_price;
             $price     = $pricing->price;

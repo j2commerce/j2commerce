@@ -73,7 +73,7 @@ class CartVariable
         }
 
         $options = $app->getInput()->get('product_option', [], 'ARRAY');
-        $options = \is_array($options) ? array_filter($options) : [];
+        $options = \is_array($options) ? ProductHelper::normalizeOptionSelection($options) : [];
 
         // Validate that all required product options are selected
         if (!empty($product->product_options)) {

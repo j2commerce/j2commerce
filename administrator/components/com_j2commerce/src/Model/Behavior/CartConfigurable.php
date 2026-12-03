@@ -50,9 +50,8 @@ class CartConfigurable
         }
 
         // Get submitted options
-        $options     = $app->getInput()->get('product_option', [], 'ARRAY');
-        $checkOption = $options;
-        $options     = \is_array($options) ? array_filter($options) : [];
+        $options = $app->getInput()->get('product_option', [], 'ARRAY');
+        $options = \is_array($options) ? ProductHelper::normalizeOptionSelection($options) : [];
 
         // Reload product options WITHOUT parent_id filter (need all for validation)
         /** @var ProductOptionsModel $optionsModel */
@@ -87,7 +86,7 @@ class CartConfigurable
 
             // Required parent option not selected, OR option is in omit list (child of unselected parent)
             if ($checkRequire->required
-                && empty($checkOption[$productOptionId])
+                && empty($options[$productOptionId])
                 && $checkRequire->parent_id == 0
                 && !\in_array($productOptionId, $omitCheck)) {
                 $errors['error']['option'][$productOptionId] = Text::sprintf(
