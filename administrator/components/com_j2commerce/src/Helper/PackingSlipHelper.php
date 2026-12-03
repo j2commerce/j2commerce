@@ -165,7 +165,9 @@ class PackingSlipHelper
         // formatted amounts, leaving nothing for str_replace() to match afterwards.
         $text = $this->stripPricingFromItemsTable($this->loadPackingSlipTemplate($order));
 
-        return EmailHelper::getInstance()->processTags($text, $order, [], $receiverType, true);
+        return InvoiceHelper::filterRenderedDocument(
+            EmailHelper::getInstance()->processTags($text, $order, [], $receiverType, true)
+        );
     }
 
     /** Expects raw template text: the tags must not have been through processTags() yet. */

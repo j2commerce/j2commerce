@@ -13,6 +13,7 @@ declare(strict_types=1);
 namespace J2Commerce\Component\J2commerce\Administrator\Helper;
 
 use Joomla\CMS\Factory;
+use Joomla\CMS\Filter\InputFilter;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Uri\Uri;
 use Joomla\Database\DatabaseInterface;
@@ -387,7 +388,43 @@ class InvoiceHelper
     {
         $text = $this->loadInvoiceTemplate($order);
 
-        return EmailHelper::getInstance()->processTags($text, $order, [], $receiverType, true);
+        return self::filterRenderedDocument(
+            EmailHelper::getInstance()->processTags($text, $order, [], $receiverType, true)
+        );
+    }
+
+    /**
+     * Tag processing removes text after the save-time filter ran, so a rendered print document is
+     * filtered again. <style> blocks pass through for the callers, which move them to <head>.
+     */
+    public static function filterRenderedDocument(string $html): string
+    {
+        $filter = InputFilter::getInstance([], [], InputFilter::ONLY_BLOCK_DEFINED_TAGS, InputFilter::ONLY_BLOCK_DEFINED_ATTRIBUTES);
+        $parts  = preg_split('#(<style\b[^>]*>.*?</\s*style\b[^>]*>)#si', $html, -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$html];
+
+        foreach ($parts as $i => $part) {
+            if ($i % 2 === 0) {
+                $parts[$i] = $filter->clean(self::normaliseMarkup($part), 'html');
+            }
+        }
+
+        return implode('', $parts);
+    }
+
+    /**
+     * The filter drops a tag whose name it cannot read (<br/>, a line break after the name) and
+     * keeps the text of the elements it removes, so both are settled before it runs.
+     */
+    private static function normaliseMarkup(string $html): string
+    {
+        $html = preg_replace(
+            '#<!--.*?-->|<(script|noscript|title|template|xmp|noembed|noframes|iframe|object|textarea)\b.*?</\s*\1\s*>#si',
+            '',
+            $html
+        ) ?? $html;
+        $html = preg_replace('#<(/?[a-z][a-z0-9]*)\s+#i', '<$1 ', $html) ?? $html;
+
+        return preg_replace('#<([a-z][a-z0-9]*)/>#i', '<$1 />', $html) ?? $html;
     }
 
     /**

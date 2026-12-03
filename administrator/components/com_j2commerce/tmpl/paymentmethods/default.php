@@ -13,6 +13,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
 use Joomla\CMS\Button\PublishedButton;
 use Joomla\CMS\Factory;
+use Joomla\CMS\Filter\InputFilter;
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Layout\LayoutHelper;
@@ -133,7 +134,7 @@ $encodedReturn = base64_encode('index.php?option=com_j2commerce&view=paymentmeth
                             }
 
                             $params = new Registry($item->manifest_cache);
-                            $desc = Text::_($params->get('description', ''));
+                            $desc = InputFilter::getInstance([], [], InputFilter::ONLY_BLOCK_DEFINED_TAGS, InputFilter::ONLY_BLOCK_DEFINED_ATTRIBUTES)->clean(Text::_($params->get('description', '')), 'html');
                             $version = $item->version ?: 'N/A';
 
                             $link = Route::_('index.php?option=com_plugins&task=plugin.edit&extension_id=' . $item->extension_id.'&return=' . $encodedReturn);
@@ -211,7 +212,7 @@ $encodedReturn = base64_encode('index.php?option=com_j2commerce&view=paymentmeth
                                     </div>
                                 </th>
                                 <td class="d-none d-md-table-cell">
-                                    <?php echo $version; ?>
+                                    <?php echo $this->escape($version); ?>
                                 </td>
                                 <td class="d-none d-md-table-cell">
                                     <?php echo $item->extension_id; ?>

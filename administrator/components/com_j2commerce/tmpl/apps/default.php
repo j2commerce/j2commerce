@@ -11,6 +11,7 @@ defined('_JEXEC') or die;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
 use Joomla\CMS\Button\PublishedButton;
+use Joomla\CMS\Filter\InputFilter;
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Layout\LayoutHelper;
@@ -110,7 +111,7 @@ $return = rawurlencode($encodedReturn);
                                     break;
                                 }
                             }
-                            $desc = !empty($item->description) ? Text::_($item->description) : '';
+                            $desc = !empty($item->description) ? InputFilter::getInstance([], [], InputFilter::ONLY_BLOCK_DEFINED_TAGS, InputFilter::ONLY_BLOCK_DEFINED_ATTRIBUTES)->clean(Text::_($item->description), 'html') : '';
                             ?>
                             <tr class="row<?php echo $i % 2; ?><?php echo !$item->files_exist ? ' table-warning' : ''; ?>" data-draggable-group="none">
                                 <td class="text-center">
