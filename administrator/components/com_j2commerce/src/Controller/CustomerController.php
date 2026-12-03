@@ -166,13 +166,13 @@ class CustomerController extends FormController
             $app->close();
         }
 
-        if (!J2CommerceHelper::canAccess('j2commerce.editorders')) {
+        $input = $app->getInput();
+        $data  = $input->post->get('jform', [], 'array');
+
+        if (!$this->canWriteAddress((int) ($data['j2commerce_address_id'] ?? 0) > 0 ? 'core.edit' : 'core.create')) {
             echo json_encode(['success' => false, 'message' => Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN')]);
             $app->close();
         }
-
-        $input = $app->getInput();
-        $data  = $input->post->get('jform', [], 'array');
 
         if (empty($data)) {
             echo json_encode(['success' => false, 'message' => Text::_('COM_J2COMMERCE_CUSTOMER_ADDRESSES_SAVE_ERROR')]);
@@ -200,6 +200,12 @@ class CustomerController extends FormController
         $app->close();
     }
 
+    /** Core action the form save/delete path also requires; WriteAccessTrait already enforces j2commerce.editorders. */
+    private function canWriteAddress(string $coreAction): bool
+    {
+        return (bool) $this->app->getIdentity()?->authorise($coreAction, 'com_j2commerce');
+    }
+
     /**
      * AJAX: re-link every address that belongs to the current user to a new Joomla user.
      *
@@ -220,7 +226,7 @@ class CustomerController extends FormController
             $app->close();
         }
 
-        if (!J2CommerceHelper::canAccess('j2commerce.editorders')) {
+        if (!$this->canWriteAddress('core.edit')) {
             echo json_encode(['success' => false, 'message' => Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN')]);
             $app->close();
         }
@@ -273,7 +279,7 @@ class CustomerController extends FormController
             $app->close();
         }
 
-        if (!J2CommerceHelper::canAccess('j2commerce.editorders')) {
+        if (!$this->canWriteAddress('core.delete')) {
             echo json_encode(['success' => false, 'message' => Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN')]);
             $app->close();
         }
