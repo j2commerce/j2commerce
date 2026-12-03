@@ -15,6 +15,21 @@ defined('_JEXEC') or die;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
 use Joomla\CMS\Language\Text;
 
+// Plugins also render this layout directly, so the link check runs here as well as in the view.
+foreach (['link', 'linkadd', 'ajaxurl'] as $key) {
+    if (isset($displayData[$key])) {
+        $displayData[$key] = J2htmlHelper::allowedLink((string) $displayData[$key]);
+
+        if ($displayData[$key] === '') {
+            unset($displayData[$key]);
+        }
+    }
+}
+
+if (!isset($displayData['link'])) {
+    return;
+}
+
 $id      = empty($displayData['id']) ? '' : (' id="' . $this->escape($displayData['id']) . '"');
 $target  = empty($displayData['target']) ? '' : (' target="' . $this->escape($displayData['target']) . '"');
 
@@ -59,7 +74,7 @@ if (isset($displayData['linkadd'])) : ?>
                 <?php // Name indicates the component
                 if (isset($displayData['name'])) : ?>
                     <div class="quickicon-name d-flex align-items-end" <?php echo isset($displayData['ajaxurl']) ? ' aria-hidden="true"' : ''; ?>>
-                        <?php echo Text::_($displayData['name']); ?>
+                        <?php echo htmlspecialchars(Text::_($displayData['name']), ENT_QUOTES, 'UTF-8', false); ?>
                         <?php if (!empty($displayData['badge'])) : ?>
                             <span class="<?php echo J2htmlHelper::badgeClass('badge text-bg-' . $this->escape($displayData['class'] ?? 'secondary')); ?> ms-2"><?php echo $this->escape($displayData['badge']); ?></span>
                         <?php endif; ?>
