@@ -775,8 +775,14 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
 
         // The product key comes from this article, never from the form; ProductService scopes the child keys to it.
         $j2data->j2commerce_product_id = $existingProduct->j2commerce_product_id ?? null;
-        $j2data->product_source        = 'com_content';
-        $j2data->product_source_id     = $articleId;
+
+        // A frontend editor never reassigns the product's vendor.
+        if ($app->isClient('site')) {
+            $j2data->vendor_id = (int) ($existingProduct->vendor_id ?? 0);
+        }
+
+        $j2data->product_source    = 'com_content';
+        $j2data->product_source_id = $articleId;
 
         // First save of a brand-new product: apply category-level defaults,
         // falling back to global config. Create-only — values explicitly chosen
@@ -1623,11 +1629,12 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
                 continue;
             }
 
-            // Check publish date if product has source article
+            // The source article's publish window and view access apply to its shortcode too.
             if (!empty($product->product_source_id)) {
                 $sourceArticle = $this->getArticle((int) $product->product_source_id);
 
-                if (!$this->checkPublishDate($sourceArticle)) {
+                if (!$this->checkPublishDate($sourceArticle)
+                    || (($product->product_source ?? '') === 'com_content' && !$this->canViewArticle((int) $product->product_source_id))) {
                     $article->text = $this->replaceAtPosition($article->text, $match['raw'], '');
                     continue;
                 }
