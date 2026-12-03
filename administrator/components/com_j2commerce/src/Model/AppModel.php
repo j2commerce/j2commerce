@@ -175,7 +175,7 @@ class AppModel extends AdminModel
         // already does. Unconfined, an extension_id from the request rewrites params or
         // enabled on any extension row on the site, which is a core.admin-class capability.
         // There is no create path either: these rows are plugins, discovered by the installer.
-        if ($pk <= 0 || !$table->load($pk) || $table->type !== 'plugin' || $table->folder !== 'j2commerce') {
+        if ($pk <= 0 || !$table->load($pk) || !self::isAppRow($table)) {
             $this->setError(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'));
 
             return false;
@@ -230,7 +230,7 @@ class AppModel extends AdminModel
         foreach ($pks as $i => $pk) {
             // Same confinement getItem() and save() declare: this model owns j2commerce plugin
             // rows on the shared #__extensions table, and nothing else on it.
-            if (!$table->load($pk) || $table->type !== 'plugin' || $table->folder !== 'j2commerce') {
+            if (!$table->load($pk) || !self::isAppRow($table)) {
                 unset($pks[$i]);
                 Factory::getApplication()->enqueueMessage(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'), 'error');
                 continue;
@@ -264,9 +264,15 @@ class AppModel extends AdminModel
     /** saveorder() and reorder() test each loaded row here; keep them on this model's own j2commerce plugin rows. */
     protected function canEditState($record)
     {
-        return ($record->type ?? '') === 'plugin'
-            && ($record->folder ?? '') === 'j2commerce'
-            && parent::canEditState($record);
+        return self::isAppRow($record) && parent::canEditState($record);
+    }
+
+    /** The apps list owns the app_ plugins of the j2commerce group; payment, shipping and report rows belong to their own screens. */
+    private static function isAppRow(object $row): bool
+    {
+        return ($row->type ?? '') === 'plugin'
+            && ($row->folder ?? '') === 'j2commerce'
+            && str_starts_with((string) ($row->element ?? ''), 'app_');
     }
 
     /**

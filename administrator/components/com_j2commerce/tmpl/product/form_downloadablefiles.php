@@ -194,6 +194,7 @@ $layoutPath = JPATH_ADMINISTRATOR . '/components/com_j2commerce/layouts';
 
 <script type="text/javascript">
 document.addEventListener('DOMContentLoaded', function() {
+    const formPrefix = <?php echo json_encode($formPrefix, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
     // Initialize file sync handler for downloadable products
     const filesWrapper = document.getElementById('j2commerce-uppy-files-wrapper');
 
@@ -209,7 +210,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         const files = JSON.parse(hiddenInput.value || '[]');
 
                         // Remove existing file inputs
-                        const existingInputs = form.querySelectorAll('input[name^="<?php echo $formPrefix; ?>[files]"]');
+                        const existingInputs = form.querySelectorAll('input[name^="' + CSS.escape(formPrefix + '[files]') + '"]');
                         existingInputs.forEach(function(input) {
                             input.remove();
                         });
@@ -220,7 +221,7 @@ document.addEventListener('DOMContentLoaded', function() {
                             if (file.id) {
                                 const idInput = document.createElement('input');
                                 idInput.type = 'hidden';
-                                idInput.name = '<?php echo $formPrefix; ?>[files][' + index + '][id]';
+                                idInput.name = formPrefix + '[files][' + index + '][id]';
                                 idInput.value = file.id;
                                 form.appendChild(idInput);
                             }
@@ -228,21 +229,21 @@ document.addEventListener('DOMContentLoaded', function() {
                             // Display name
                             const nameInput = document.createElement('input');
                             nameInput.type = 'hidden';
-                            nameInput.name = '<?php echo $formPrefix; ?>[files][' + index + '][display_name]';
+                            nameInput.name = formPrefix + '[files][' + index + '][display_name]';
                             nameInput.value = file.name || '';
                             form.appendChild(nameInput);
 
                             // File path
                             const pathInput = document.createElement('input');
                             pathInput.type = 'hidden';
-                            pathInput.name = '<?php echo $formPrefix; ?>[files][' + index + '][path]';
+                            pathInput.name = formPrefix + '[files][' + index + '][path]';
                             pathInput.value = file.path || '';
                             form.appendChild(pathInput);
 
                             // Download total
                             const totalInput = document.createElement('input');
                             totalInput.type = 'hidden';
-                            totalInput.name = '<?php echo $formPrefix; ?>[files][' + index + '][download_total]';
+                            totalInput.name = formPrefix + '[files][' + index + '][download_total]';
                             totalInput.value = file.download_total || 0;
                             form.appendChild(totalInput);
                         });

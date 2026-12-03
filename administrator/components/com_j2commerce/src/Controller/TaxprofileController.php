@@ -32,6 +32,15 @@ use Joomla\Database\ParameterType;
  */
 class TaxprofileController extends FormController
 {
+    use WriteAccessTrait;
+
+    protected string $writeAction = 'j2commerce.editsetup';
+
+    protected function readTasks(): array
+    {
+        return ['display', 'getTaxData'];
+    }
+
     /**
      * The URL option for the component.
      *
@@ -107,7 +116,22 @@ class TaxprofileController extends FormController
         $context = "$this->option.edit.$this->context";
 
         // Capture taxrules from raw input (outside jform namespace)
-        $taxrules = $this->input->post->get('taxrules', [], 'array');
+        $taxrules    = [];
+        $invalidRule = false;
+
+        // The model replaces every saved rule with this list, so a malformed row fails the save
+        // instead of being dropped.
+        foreach ($this->input->post->get('taxrules', [], 'array') as $rule) {
+            $address = \is_array($rule) ? ($rule['address'] ?? null) : null;
+
+            if (!\in_array($address, ['shipping', 'billing'], true)) {
+                $invalidRule = true;
+                continue;
+            }
+
+            $taxrules[] = ['taxrate_id' => (int) ($rule['taxrate_id'] ?? 0), 'address' => $address];
+        }
+
         if (!empty($taxrules)) {
             $data['taxrules'] = $taxrules;
         }
@@ -155,6 +179,11 @@ class TaxprofileController extends FormController
 
         // Test whether the data is valid
         $validData = $model->validate($form, $data);
+
+        if ($invalidRule) {
+            $model->setError(Text::_('JGLOBAL_VALIDATION_FORM_FAILED'));
+            $validData = false;
+        }
 
         // Check for validation errors
         if ($validData === false) {
@@ -337,7 +366,7 @@ class TaxprofileController extends FormController
             return;
         }
 
-        if (!Session::checkToken('get') && !Session::checkToken('post')) {
+        if (!Session::checkToken('post')) {
             $app->setHeader('status', 403, true);
             $app->sendHeaders();
             echo new JsonResponse(null, Text::_('JINVALID_TOKEN'), true);

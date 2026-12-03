@@ -11,6 +11,7 @@ defined('_JEXEC') or die;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
+use Joomla\CMS\Filter\InputFilter;
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Layout\LayoutHelper;
@@ -130,7 +131,7 @@ $canEditPlugin = $user->authorise('core.manage', 'com_plugins') && $user->author
                             }
 
                             $params = new Registry($item->manifest_cache);
-                            $desc = Text::_($params->get('description', ''));
+                            $desc = InputFilter::getInstance([], [], InputFilter::ONLY_BLOCK_DEFINED_TAGS, InputFilter::ONLY_BLOCK_DEFINED_ATTRIBUTES)->clean(Text::_($params->get('description', '')), 'html');
                             $version = $item->version ?: 'N/A';
                             ?>
                             <tr class="row<?php echo $i % 2; ?><?php echo !$item->files_exist ? ' table-warning' : ''; ?>" data-draggable-group="none">
@@ -215,7 +216,7 @@ $canEditPlugin = $user->authorise('core.manage', 'com_plugins') && $user->author
                                     <?php endif; ?>
                                 </td>
                                 <td class="d-none d-md-table-cell">
-                                    <?php echo $version; ?>
+                                    <?php echo $this->escape($version); ?>
                                 </td>
                                 <td class="d-none d-md-table-cell">
                                     <?php echo $item->extension_id; ?>

@@ -275,19 +275,26 @@ document.addEventListener('DOMContentLoaded', function() {
             const row = document.getElementById('rule-row-' + index);
             if (!row) return;
 
-            // If rule is saved in DB, delete via AJAX
+            // If rule is saved in DB, delete via AJAX; keep the row when the delete did not happen
             if (ruleId > 0) {
-                try {
-                    const url = 'index.php?option=com_j2commerce&task=taxprofile.removeRule&rule_id=' + ruleId + '&' + token + '=1';
-                    const response = await fetch(url);
-                    const data = await response.json();
+                let data = null;
 
-                    if (data.data && data.data.success) {
-                        this.showAlert('success', data.data.message);
-                    }
+                try {
+                    const body = new FormData();
+                    body.append('rule_id', ruleId);
+                    body.append(token, '1');
+                    const response = await fetch('index.php?option=com_j2commerce&task=taxprofile.removeRule', { method: 'POST', body });
+                    data = await response.json();
                 } catch (error) {
                     console.error('Error removing rule:', error);
                 }
+
+                if (!data?.data?.success) {
+                    this.showAlert('danger', data?.message || <?php echo json_encode(Text::_('COM_J2COMMERCE_ERR_GENERIC'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
+                    return;
+                }
+
+                this.showAlert('success', data.data.message);
             }
 
             // Remove row from DOM with fade effect
