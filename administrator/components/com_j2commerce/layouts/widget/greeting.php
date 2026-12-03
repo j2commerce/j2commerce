@@ -10,10 +10,11 @@
 
 declare(strict_types=1);
 
-defined('_JEXEC') or die;
+\defined('_JEXEC') or die;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\ConfigHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CurrencyHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
 use Joomla\Database\ParameterType;
@@ -44,32 +45,37 @@ $firstName = explode(' ', trim($user->name))[0];
 $registeredCount = (int) ($displayData['registered'] ?? 0);
 $guestCount      = (int) ($displayData['guests'] ?? 0);
 
-// Today's sales total for the configured dashboard order statuses, scoped to store timezone
-// Convert store-local day boundaries to UTC for correct comparison against UTC created_on
-$utcTz      = new \DateTimeZone('UTC');
-$todayStart = (new \DateTimeImmutable($now->format('Y-m-d') . ' 00:00:00', $tz))
-    ->setTimezone($utcTz)->format('Y-m-d H:i:s');
-$todayEnd   = (new \DateTimeImmutable($now->format('Y-m-d') . ' 23:59:59', $tz))
-    ->setTimezone($utcTz)->format('Y-m-d H:i:s');
+// Trading figures follow the same viewreports gate as the dashboard KPIs.
+$salesLabel = '';
 
-$normalType = 'normal';
-$db    = Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
-$query = $db->getQuery(true)
-    ->select('COALESCE(SUM(' . $db->quoteName('order_total') . '), 0)')
-    ->from($db->quoteName('#__j2commerce_orders'))
-    ->whereIn($db->quoteName('order_state_id'), ConfigHelper::getDashboardOrderStatuses(), ParameterType::INTEGER)
-    ->where($db->quoteName('order_type') . ' = :order_type')
-    ->where($db->quoteName('created_on') . ' >= :today_start')
-    ->where($db->quoteName('created_on') . ' <= :today_end')
-    ->bind(':order_type', $normalType)
-    ->bind(':today_start', $todayStart)
-    ->bind(':today_end', $todayEnd);
+if (J2CommerceHelper::canAccess('j2commerce.viewreports')) {
+    // Today's sales total for the configured dashboard order statuses, scoped to store timezone
+    // Convert store-local day boundaries to UTC for correct comparison against UTC created_on
+    $utcTz      = new \DateTimeZone('UTC');
+    $todayStart = (new \DateTimeImmutable($now->format('Y-m-d') . ' 00:00:00', $tz))
+        ->setTimezone($utcTz)->format('Y-m-d H:i:s');
+    $todayEnd   = (new \DateTimeImmutable($now->format('Y-m-d') . ' 23:59:59', $tz))
+        ->setTimezone($utcTz)->format('Y-m-d H:i:s');
 
-$db->setQuery($query);
-$salesTotal     = (float) $db->loadResult();
-$salesFormatted = CurrencyHelper::format($salesTotal);
-$salesHtml      = '<span class="text-success">' . htmlspecialchars($salesFormatted, ENT_QUOTES, 'UTF-8') . '</span>';
-$salesLabel     = Text::sprintf('COM_J2COMMERCE_GREETING_SALES_TODAY', $salesHtml);
+    $normalType = 'normal';
+    $db         = Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
+    $query      = $db->getQuery(true)
+        ->select('COALESCE(SUM(' . $db->quoteName('order_total') . '), 0)')
+        ->from($db->quoteName('#__j2commerce_orders'))
+        ->whereIn($db->quoteName('order_state_id'), ConfigHelper::getDashboardOrderStatuses(), ParameterType::INTEGER)
+        ->where($db->quoteName('order_type') . ' = :order_type')
+        ->where($db->quoteName('created_on') . ' >= :today_start')
+        ->where($db->quoteName('created_on') . ' <= :today_end')
+        ->bind(':order_type', $normalType)
+        ->bind(':today_start', $todayStart)
+        ->bind(':today_end', $todayEnd);
+
+    $db->setQuery($query);
+    $salesTotal     = (float) $db->loadResult();
+    $salesFormatted = CurrencyHelper::format($salesTotal);
+    $salesHtml      = '<span class="text-success">' . htmlspecialchars($salesFormatted, ENT_QUOTES, 'UTF-8') . '</span>';
+    $salesLabel     = Text::sprintf('COM_J2COMMERCE_GREETING_SALES_TODAY', $salesHtml);
+}
 
 // Build optional visitor parts
 $visitorParts = [];
@@ -88,13 +94,14 @@ if ($guestCount > 0) {
 
 // Compose message dynamically based on which visitor counts are non-zero
 $name = htmlspecialchars($firstName, ENT_QUOTES, 'UTF-8');
-if (empty($visitorParts)) {
-    $body = Text::sprintf('COM_J2COMMERCE_GREETING_BODY_SALES_ONLY', $salesLabel);
-} elseif (count($visitorParts) === 1) {
-    $body = Text::sprintf('COM_J2COMMERCE_GREETING_BODY_SALES_ONE_GROUP', $salesLabel, $visitorParts[0]);
-} else {
-    $body = Text::sprintf('COM_J2COMMERCE_GREETING_BODY_SALES_TWO_GROUPS', $salesLabel, $visitorParts[0], $visitorParts[1]);
-}
+$body = match (true) {
+    $salesLabel === '' && $visitorParts === []        => '',
+    $salesLabel === '' && \count($visitorParts) === 1 => Text::sprintf('COM_J2COMMERCE_GREETING_BODY_VISITORS_ONE_GROUP', $visitorParts[0]),
+    $salesLabel === ''                                => Text::sprintf('COM_J2COMMERCE_GREETING_BODY_VISITORS_TWO_GROUPS', $visitorParts[0], $visitorParts[1]),
+    $visitorParts === []                              => Text::sprintf('COM_J2COMMERCE_GREETING_BODY_SALES_ONLY', $salesLabel),
+    \count($visitorParts) === 1                       => Text::sprintf('COM_J2COMMERCE_GREETING_BODY_SALES_ONE_GROUP', $salesLabel, $visitorParts[0]),
+    default                                           => Text::sprintf('COM_J2COMMERCE_GREETING_BODY_SALES_TWO_GROUPS', $salesLabel, $visitorParts[0], $visitorParts[1]),
+};
 ?>
 <div class="j2commerce-navbar-top mb-2 pb-1">
     <span class="<?php echo $greetingIcon; ?> me-1"></span>
