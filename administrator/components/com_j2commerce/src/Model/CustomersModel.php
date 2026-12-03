@@ -263,10 +263,17 @@ class CustomersModel extends ListModel
 
         // Add ordering clause
         $orderCol  = $this->state->get('list.ordering', 'customer_name');
-        $orderDir  = $this->state->get('list.direction', 'ASC');
-        $ordering  = $db->quoteName($orderCol) . ' ' . $orderDir;
+        $orderDir  = strtoupper((string) $this->state->get('list.direction', 'ASC'));
 
-        $query->order($ordering);
+        if (!\in_array($orderCol, $this->filter_fields, true)) {
+            $orderCol = 'customer_name';
+        }
+
+        if (!\in_array($orderDir, ['ASC', 'DESC'], true)) {
+            $orderDir = 'ASC';
+        }
+
+        $query->order($db->quoteName($orderCol) . ' ' . $orderDir);
 
         return $query;
     }
