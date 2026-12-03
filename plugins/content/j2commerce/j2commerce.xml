@@ -234,6 +234,42 @@
                     min="50"
                     max="800"
                 />
+                <field
+                    name="category_show_sku"
+                    type="radio"
+                    layout="joomla.form.field.radio.switcher"
+                    default="1"
+                    label="PLG_CONTENT_J2COMMERCE_SHOW_SKU"
+                    description="PLG_CONTENT_J2COMMERCE_SHOW_SKU_DESC"
+                    filter="integer"
+                >
+                    <option value="0">JNO</option>
+                    <option value="1">JYES</option>
+                </field>
+                <field
+                    name="category_show_upc"
+                    type="radio"
+                    layout="joomla.form.field.radio.switcher"
+                    default="1"
+                    label="PLG_CONTENT_J2COMMERCE_SHOW_UPC"
+                    description="PLG_CONTENT_J2COMMERCE_SHOW_UPC_DESC"
+                    filter="integer"
+                >
+                    <option value="0">JNO</option>
+                    <option value="1">JYES</option>
+                </field>
+                <field
+                    name="category_show_stock"
+                    type="radio"
+                    layout="joomla.form.field.radio.switcher"
+                    default="1"
+                    label="PLG_CONTENT_J2COMMERCE_SHOW_STOCK"
+                    description="PLG_CONTENT_J2COMMERCE_SHOW_STOCK_DESC"
+                    filter="integer"
+                >
+                    <option value="0">JNO</option>
+                    <option value="1">JYES</option>
+                </field>
             </fieldset>
 
             <fieldset name="itemview" label="PLG_CONTENT_J2COMMERCE_FIELDSET_ITEM_VIEW">
@@ -311,6 +347,42 @@
                     min="50"
                     max="800"
                 />
+                <field
+                    name="item_show_sku"
+                    type="radio"
+                    layout="joomla.form.field.radio.switcher"
+                    default="1"
+                    label="PLG_CONTENT_J2COMMERCE_SHOW_SKU"
+                    description="PLG_CONTENT_J2COMMERCE_SHOW_SKU_DESC"
+                    filter="integer"
+                >
+                    <option value="0">JNO</option>
+                    <option value="1">JYES</option>
+                </field>
+                <field
+                    name="item_show_upc"
+                    type="radio"
+                    layout="joomla.form.field.radio.switcher"
+                    default="1"
+                    label="PLG_CONTENT_J2COMMERCE_SHOW_UPC"
+                    description="PLG_CONTENT_J2COMMERCE_SHOW_UPC_DESC"
+                    filter="integer"
+                >
+                    <option value="0">JNO</option>
+                    <option value="1">JYES</option>
+                </field>
+                <field
+                    name="item_show_stock"
+                    type="radio"
+                    layout="joomla.form.field.radio.switcher"
+                    default="1"
+                    label="PLG_CONTENT_J2COMMERCE_SHOW_STOCK"
+                    description="PLG_CONTENT_J2COMMERCE_SHOW_STOCK_DESC"
+                    filter="integer"
+                >
+                    <option value="0">JNO</option>
+                    <option value="1">JYES</option>
+                </field>
             </fieldset>
             <fieldset name="shortcodes" label="PLG_CONTENT_J2COMMERCE_SHORTCODES_FIELDSET_LABEL">
                 <field
