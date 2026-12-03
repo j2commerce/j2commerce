@@ -242,7 +242,15 @@ class ProductsModel extends ListModel
 
         // Add list ordering clause
         $orderCol = $this->state->get('list.ordering', 'a.j2commerce_product_id');
-        $orderDir = $this->state->get('list.direction', 'DESC');
+        $orderDir = strtoupper((string) $this->state->get('list.direction', 'DESC'));
+
+        if (!\in_array($orderCol, $this->filter_fields, true)) {
+            $orderCol = 'a.j2commerce_product_id';
+        }
+
+        if (!\in_array($orderDir, ['ASC', 'DESC'], true)) {
+            $orderDir = 'DESC';
+        }
 
         $query->order($db->quoteName($orderCol) . ' ' . $orderDir);
 
