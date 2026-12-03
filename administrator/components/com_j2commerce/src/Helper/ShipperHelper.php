@@ -164,18 +164,25 @@ class ShipperHelper
 
     public static function previewPacking(array $boxes, array $items, array $options = []): array
     {
+        $weightUnitId = (int) ($options['weight_unit_id'] ?? 1);
+        $lengthUnitId = (int) ($options['length_unit_id'] ?? 1);
+
+        // Preview rows are typed in the selected units. Tag each row with them so it is not
+        // read as being in the store's default units and converted.
         $normalizedItems = [];
         foreach ($items as $item) {
             $item              = (array) $item;
             $normalizedItems[] = (object) [
-                'product_name' => $item['description'] ?? 'Item',
-                'length'       => (float) ($item['length'] ?? 0),
-                'width'        => (float) ($item['width'] ?? 0),
-                'height'       => (float) ($item['height'] ?? 0),
-                'weight'       => (float) ($item['weight'] ?? 0),
-                'product_qty'  => (int) ($item['qty'] ?? 1),
-                'shipping'     => 1,
-                'price'        => (float) ($item['price'] ?? 0),
+                'product_name'    => $item['description'] ?? 'Item',
+                'length'          => (float) ($item['length'] ?? 0),
+                'width'           => (float) ($item['width'] ?? 0),
+                'height'          => (float) ($item['height'] ?? 0),
+                'weight'          => (float) ($item['weight'] ?? 0),
+                'weight_class_id' => $weightUnitId,
+                'length_class_id' => $lengthUnitId,
+                'product_qty'     => (int) ($item['qty'] ?? 1),
+                'shipping'        => 1,
+                'price'           => (float) ($item['price'] ?? 0),
             ];
         }
 
@@ -189,10 +196,8 @@ class ShipperHelper
             return self::packingResultToArray(new PackingResult(boxes: [], method: 'per_item'));
         }
 
-        $weightUnitId = (int) ($options['weight_unit_id'] ?? 1);
-        $lengthUnitId = (int) ($options['length_unit_id'] ?? 1);
-        $defaults     = self::getDefaults($options);
-        $rotation     = self::resolveRotation($options['rotation'] ?? 'best_fit');
+        $defaults = self::getDefaults($options);
+        $rotation = self::resolveRotation($options['rotation'] ?? 'best_fit');
 
         $packer = new Packer();
         $packer->throwOnUnpackableItem(false);
