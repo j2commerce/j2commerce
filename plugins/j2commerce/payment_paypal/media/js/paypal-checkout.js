@@ -21,11 +21,6 @@
         }
     };
 
-    /**
-     * The order is already charged by the time a capture response is read, so a stray
-     * PHP notice ahead of the payload must not read as a failed payment. Recovers the
-     * JSON object from whatever precedes it; returns null when there is none.
-     */
     // Mirrors the same data contract the checkout template's generic payment-submit
     // handler reads (default.php) — required only when the box is actually shown.
     const isTermsSatisfied = () => {
@@ -40,6 +35,11 @@
         return !!(tosBox && tosBox.checked);
     };
 
+    /**
+     * The order is already charged by the time a capture response is read, so a stray
+     * PHP notice ahead of the payload must not read as a failed payment. Recovers the
+     * JSON object from whatever precedes it; returns null when there is none.
+     */
     const parseJsonResponse = (text) => {
         try {
             return JSON.parse(text);
