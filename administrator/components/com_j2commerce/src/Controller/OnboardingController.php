@@ -86,6 +86,12 @@ class OnboardingController extends BaseController
         }
 
         $step = $this->input->getInt('step', 0);
+        $user = $this->app->getIdentity();
+
+        if (\in_array($step, [4, 5], true) && (!$user->authorise('core.edit', 'com_plugins') || !$user->authorise('core.edit.state', 'com_plugins'))) {
+            $this->jsonError(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'), 403);
+            return;
+        }
 
         try {
             $result = match ($step) {
@@ -140,6 +146,13 @@ class OnboardingController extends BaseController
         }
 
         if (!$this->requireAdmin() || !$this->requireWizardEnabled()) {
+            return;
+        }
+
+        $user = $this->app->getIdentity();
+
+        if (!$user->authorise('core.admin', 'com_installer') || !$user->authorise('core.admin', 'com_languages')) {
+            $this->jsonError(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'), 403);
             return;
         }
 

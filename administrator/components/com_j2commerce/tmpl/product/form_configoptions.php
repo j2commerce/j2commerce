@@ -799,6 +799,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const formData = new FormData();
                 formData.append('option', 'com_j2commerce');
                 formData.append('task', 'products.saveProductOptionValueAjax');
+                formData.append('product_id', productId);
                 formData.append(csrfToken, 1);
 
                 const rows = document.querySelectorAll('#j2commerce-optionvalues-tbody tr[data-pov-id]');

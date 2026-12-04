@@ -72,6 +72,12 @@ final class CategoryWizardHelper
      */
     public static function findOrCreateShopCategory(string $name, DatabaseInterface $db): int
     {
+        return self::findShopCategory($name, $db) ?: self::createCategory($name ?: 'Shop', 1, $db);
+    }
+
+    /** Id of the top-level com_content category with this name's alias, or 0. */
+    public static function findShopCategory(string $name, DatabaseInterface $db): int
+    {
         $baseAlias = ApplicationHelper::stringURLSafe($name ?: 'Shop');
         $ext       = 'com_content';
 
@@ -85,13 +91,7 @@ final class CategoryWizardHelper
             ->bind(':ext', $ext)
             ->bind(':alias', $baseAlias);
 
-        $existing = (int) $db->setQuery($query)->loadResult();
-
-        if ($existing > 0) {
-            return $existing;
-        }
-
-        return self::createCategory($name ?: 'Shop', 1, $db);
+        return (int) $db->setQuery($query)->loadResult();
     }
 
     /**
