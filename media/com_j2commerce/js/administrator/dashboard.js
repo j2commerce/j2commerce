@@ -525,21 +525,23 @@
             if (!badge) return;
 
             fetch(url, { headers: { 'X-Requested-With': 'XMLHttpRequest' } })
-                .then(r => r.json())
+                .then(r => (r.ok ? r.json() : null))
                 .then(data => {
                     if (!data || data.error) return;
                     const count = data.data?.count ?? data.count;
-                    const cls = data.data?.class ?? data.class ?? 'secondary';
+                    const rawCls = data.data?.class ?? data.class ?? 'secondary';
+                    const cls = /^[a-z]+$/.test(rawCls) ? rawCls : 'secondary';
                     const text = data.data?.text ?? data.text ?? count;
 
                     if (count !== undefined) {
                         badge.textContent = text ?? count;
-                        badge.className = `badge bg-${cls}`;
+                        // Keep the server's badge-style prefix (bg- or text-bg-); only the colour changes.
+                        badge.className = badge.className.replace(/\b(text-bg|bg)-\w+/, `$1-${cls}`);
                     }
 
                     const wrap = document.getElementById(`${id}-wrap`);
                     const tile = wrap?.querySelector('[class*="alert-"]');
-                    if (tile && cls) {
+                    if (tile) {
                         tile.className = tile.className.replace(/alert-\w+/, `alert-${cls}`);
                     }
                 })

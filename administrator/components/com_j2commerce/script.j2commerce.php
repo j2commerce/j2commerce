@@ -341,10 +341,10 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
     }
 
     /**
-     * Move the icon class that releases up to 6.6.1 saved into a payment plugin's
-     * dashboard_icon_label over to dashboard_icon_class, where the quick-icon tile now
-     * reads it — otherwise the class string renders as the tile's caption. Idempotent:
-     * a migrated row no longer matches. Retire in 6.6.3 along with the matching
+     * Clear the icon class that releases up to 6.6.1 saved into a payment plugin's
+     * dashboard_icon_label (otherwise it renders as the tile's caption), moving it to
+     * dashboard_icon_class when that is still empty. Idempotent: a migrated row has an
+     * empty label and no longer matches. Retire in 6.6.3 along with the matching
      * str_starts_with() fallback in each payment plugin's onGetQuickIcons().
      */
     private function migratePaymentDashboardIcons(): void
@@ -370,12 +370,12 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
                     continue;
                 }
 
-                if (trim((string) $params->get('dashboard_icon_class', '')) !== '') {
-                    continue;
+                // A row that already has a class still needs the class string out of its label.
+                if (trim((string) $params->get('dashboard_icon_class', '')) === '') {
+                    // Some of those saved defaults were never real icons (fa-solid fa-elavon).
+                    $params->set('dashboard_icon_class', $this->isKnownIconClass($label) ? $label : 'fa-solid fa-credit-card');
                 }
 
-                // Some of those saved defaults were never real icons (fa-solid fa-elavon).
-                $params->set('dashboard_icon_class', $this->isKnownIconClass($label) ? $label : 'fa-solid fa-credit-card');
                 $params->set('dashboard_icon_label', '');
 
                 $json = $params->toString();

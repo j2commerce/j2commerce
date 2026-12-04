@@ -66,6 +66,23 @@ class J2htmlHelper
         return $text === strip_tags($text) ? nl2br(htmlspecialchars($text, ENT_QUOTES, 'UTF-8')) : $text;
     }
 
+    // Browsers read a backslash as a slash and drop tabs and newlines, so a link holding
+    // either, or any control character or space, is refused before the prefix check.
+    public static function allowedLink(string $link): string
+    {
+        if (preg_match('/[\x00-\x20\x7F\\\\]/', $link) === 1) {
+            return '';
+        }
+
+        $allowed = str_starts_with($link, 'index.php')
+            || (str_starts_with($link, '/') && !str_starts_with($link, '//'))
+            || str_starts_with($link, '#')
+            || str_starts_with($link, 'http://')
+            || str_starts_with($link, 'https://');
+
+        return $allowed ? $link : '';
+    }
+
     /**
      * Same markup as jgrid.checkedout, with the tooltip timestamp rendered
      * in the component's configured date and time format. The escape-then-
