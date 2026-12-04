@@ -16,6 +16,7 @@ namespace J2Commerce\Component\J2commerce\Site\Controller;
 \defined('_JEXEC') or die;
 // phpcs:enable PSR1.Files.SideEffects
 
+use J2Commerce\Component\J2commerce\Administrator\Helper\ArticleHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CartHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CartOrder;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CartReminderHelper;
@@ -1826,7 +1827,7 @@ class CheckoutController extends BaseController
                 'errors'           => [],
                 'showTerms'        => (int) J2CommerceHelper::config()->get('show_terms', 0),
                 'termsDisplayType' => (string) J2CommerceHelper::config()->get('terms_display_type', 'link'),
-                'termsArticleId'   => (int) J2CommerceHelper::config()->get('termsid', 0),
+                'termsArticleId'   => $this->getTermsArticleId(),
                 'termsText'        => Text::_((string) J2CommerceHelper::config()->get('termstext', '')),
                 'showCustomerNote' => (int) J2CommerceHelper::config()->get('show_customer_note', 1) === 1,
             ]);
@@ -1953,7 +1954,7 @@ class CheckoutController extends BaseController
             'errors'           => $errors,
             'showTerms'        => (int) J2CommerceHelper::config()->get('show_terms', 0),
             'termsDisplayType' => (string) J2CommerceHelper::config()->get('terms_display_type', 'link'),
-            'termsArticleId'   => (int) J2CommerceHelper::config()->get('termsid', 0),
+            'termsArticleId'   => $this->getTermsArticleId(),
             'termsText'        => Text::_((string) J2CommerceHelper::config()->get('termstext', '')),
             'showCustomerNote' => (int) J2CommerceHelper::config()->get('show_customer_note', 1) === 1,
         ]);
@@ -3375,6 +3376,12 @@ class CheckoutController extends BaseController
     protected function determineShowShippingMethods(?object $order = null): bool
     {
         return $this->placement()->showShippingMethods($order);
+    }
+
+    /** The terms article's published, viewable translation for the active language, otherwise the configured article. */
+    private function getTermsArticleId(): int
+    {
+        return ArticleHelper::getAssociatedArticle(ConfigHelper::getTermsArticleId());
     }
 
     /** Resolved through the container so a checkout app and core share one placement implementation. */
