@@ -18,6 +18,7 @@ use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\Form;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Model\AdminModel;
 use Joomla\Database\ParameterType;
 
@@ -202,7 +203,8 @@ class CustomerModel extends AdminModel
                 try {
                     $db->setQuery($query)->execute();
                 } catch (\Throwable $e) {
-                    $this->setError($e->getMessage());
+                    Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                    $this->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
                 }
             }
         }
@@ -240,7 +242,8 @@ class CustomerModel extends AdminModel
         try {
             $db->setQuery($query)->execute();
         } catch (\Throwable $e) {
-            $this->setError($e->getMessage());
+            Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+            $this->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
 
             return false;
         }

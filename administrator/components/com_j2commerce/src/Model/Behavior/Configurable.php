@@ -34,6 +34,7 @@ use J2Commerce\Component\J2commerce\Site\Service\ProductLayoutService;
 use Joomla\CMS\Event\AbstractEvent;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Factory\MVCFactoryInterface;
 use Joomla\Database\ParameterType;
 use Joomla\Registry\Registry;
@@ -73,7 +74,8 @@ class Configurable implements ProductApiHandlerInterface
             $variants         = $variantModel->getItems();
             $record->variants = $variants[0] ?? new \stdClass();
         } catch (\Exception $e) {
-            $app->enqueueMessage($e->getMessage(), 'error');
+            Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+            $app->enqueueMessage(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'), 'error');
             $record->variants = $this->mvcFactory->createTable('Variant', 'Administrator');
         }
 
@@ -92,7 +94,8 @@ class Configurable implements ProductApiHandlerInterface
 
             $record->product_options = $optionsModel->getItems();
         } catch (\Exception $e) {
-            $app->enqueueMessage($e->getMessage(), 'error');
+            Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+            $app->enqueueMessage(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'), 'error');
             $record->product_options = [];
         }
 
@@ -240,13 +243,19 @@ class Configurable implements ProductApiHandlerInterface
                             ->bind(':productId', $productId, ParameterType::INTEGER);
                         $db->setQuery($query)->execute();
 
+                        // Only this product's option rows are removed above, so only their values follow.
+                        if ($db->getAffectedRows() < 1) {
+                            continue;
+                        }
+
                         $query = $db->getQuery(true)
                             ->delete($db->quoteName('#__j2commerce_product_optionvalues'))
                             ->where($db->quoteName('productoption_id') . ' = :optionId')
                             ->bind(':optionId', $deletedId, ParameterType::INTEGER);
                         $db->setQuery($query)->execute();
                     } catch (\Exception $e) {
-                        Factory::getApplication()->enqueueMessage($e->getMessage(), 'warning');
+                        Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                        Factory::getApplication()->enqueueMessage(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'), 'warning');
                     }
                 }
             }
@@ -360,7 +369,8 @@ class Configurable implements ProductApiHandlerInterface
             $product->variants = $variants[0] ?? $this->mvcFactory->createTable('Variant', 'Administrator');
         } catch (\Exception $e) {
             if ($model !== null && method_exists($model, 'setError')) {
-                $model->setError($e->getMessage());
+                Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                $model->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
             }
             $product->variants = $this->mvcFactory->createTable('Variant', 'Administrator');
         }
@@ -409,7 +419,8 @@ class Configurable implements ProductApiHandlerInterface
                 $product->product_options = $optionsModel->getItems();
             } catch (\Exception $e) {
                 if ($model !== null && method_exists($model, 'setError')) {
-                    $model->setError($e->getMessage());
+                    Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                    $model->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
                 }
             }
 

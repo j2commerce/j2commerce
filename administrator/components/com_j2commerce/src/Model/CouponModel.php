@@ -995,12 +995,16 @@ class CouponModel extends AdminModel
     {
         $user = Factory::getApplication()->getIdentity();
 
-        if (!empty($this->coupon->user_group) && \count($user->groups)) {
-            $allowedGroups = explode(',', $this->coupon->user_group);
+        if (empty($this->coupon->user_group)) {
+            return;
+        }
 
-            if (!\count(array_intersect($allowedGroups, $user->groups))) {
-                throw new CouponRejection(Text::_('COM_J2COMMERCE_COUPON_NOT_APPLICABLE'));
-            }
+        // A guest has no direct groups; its authorised groups (Public + Guest) let a coupon aimed at those still apply.
+        $userGroups    = $user->guest ? $user->getAuthorisedGroups() : (array) $user->groups;
+        $allowedGroups = array_map('intval', explode(',', $this->coupon->user_group));
+
+        if (!array_intersect($allowedGroups, array_map('intval', $userGroups))) {
+            throw new CouponRejection(Text::_('COM_J2COMMERCE_COUPON_NOT_APPLICABLE'));
         }
     }
 
