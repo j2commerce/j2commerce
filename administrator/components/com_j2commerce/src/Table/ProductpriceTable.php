@@ -12,6 +12,8 @@ namespace J2Commerce\Component\J2commerce\Administrator\Table;
 
 \defined('_JEXEC') or die;
 
+use J2Commerce\Component\J2commerce\Administrator\Api\ProductApiSchema;
+use Joomla\CMS\Language\Text;
 use Joomla\CMS\Table\Table;
 use Joomla\Database\DatabaseDriver;
 
@@ -109,6 +111,12 @@ class ProductpriceTable extends Table
             return false;
         }
 
+        $price = (float) $this->price;
+
+        if (!is_finite($price) || $price < 0 || $price > ProductApiSchema::PRICE_MAX) {
+            $this->setError(Text::_('COM_J2COMMERCE_ERROR_INVALID_PRICE'));
+            return false;
+        }
 
         return true;
     }

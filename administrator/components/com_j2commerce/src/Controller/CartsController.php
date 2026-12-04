@@ -18,12 +18,10 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\UtilitiesHelper;
 use J2Commerce\Component\J2commerce\Administrator\Model\CartModel;
 use J2Commerce\Component\J2commerce\Administrator\Model\CouponModel;
 use J2Commerce\Component\J2commerce\Administrator\Model\VoucherModel;
-use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Controller\AdminController;
 use Joomla\CMS\Router\Route;
-use Joomla\Database\DatabaseInterface;
 
 /**
  * Carts list controller class.
@@ -268,20 +266,14 @@ class CartsController extends AdminController
         UtilitiesHelper::sendNoCacheHeaders();
         UtilitiesHelper::clearCache();
 
-        $id      = $this->input->getInt('oid', 0);
-        $orderId = $this->input->getString('order_id', '');
+        $id = $this->input->getInt('oid', 0);
 
-        // Remove coupon from session via native model
+        // Session only: order discount rows are removed through order.ajaxRemoveDiscount.
         /** @var CouponModel $couponModel */
         $couponModel = $this->getMVCFactory()->createModel('Coupon', 'Administrator', ['ignore_request' => true]);
 
         if ($couponModel) {
             $couponModel->removeCoupon();
-        }
-
-        // Remove coupon discount from order via direct query
-        if (!empty($orderId)) {
-            $this->removeOrderDiscount($orderId, 'coupon');
         }
 
         $url              = 'index.php?option=com_j2commerce&view=orders&task=saveAdminOrder&layout=summary&oid=' . $id;
@@ -345,7 +337,7 @@ class CartsController extends AdminController
         UtilitiesHelper::sendNoCacheHeaders();
         UtilitiesHelper::clearCache();
 
-        // Remove voucher from session via native model
+        // Session only: order discount rows are removed through order.ajaxRemoveDiscount.
         /** @var VoucherModel $voucherModel */
         $voucherModel = $this->getMVCFactory()->createModel('Voucher', 'Administrator', ['ignore_request' => true]);
 
@@ -353,13 +345,7 @@ class CartsController extends AdminController
             $voucherModel->removeVoucher();
         }
 
-        $id      = $this->input->getInt('oid', 0);
-        $orderId = $this->input->getString('order_id', '');
-
-        // Remove voucher discount from order via direct query
-        if (!empty($orderId)) {
-            $this->removeOrderDiscount($orderId, 'voucher');
-        }
+        $id = $this->input->getInt('oid', 0);
 
         $url = 'index.php?option=com_j2commerce&view=orders&task=saveAdminOrder&layout=summary&oid=' . $id;
 
@@ -413,36 +399,5 @@ class CartsController extends AdminController
         $url = 'index.php?option=com_j2commerce&view=orders&task=saveAdminOrder&layout=items&next_layout=items&oid=' . $id;
 
         $this->sendJson($json);
-    }
-
-    /**
-     * Remove order discount by type.
-     *
-     * @param   string  $orderId      The order ID (string format).
-     * @param   string  $discountType The discount type (coupon, voucher).
-     *
-     * @return  bool  True on success.
-     *
-     * @since   6.0.0
-     */
-    protected function removeOrderDiscount(string $orderId, string $discountType): bool
-    {
-        $db = Factory::getContainer()->get(DatabaseInterface::class);
-
-        $query = $db->getQuery(true)
-            ->delete($db->quoteName('#__j2commerce_orderdiscounts'))
-            ->where($db->quoteName('order_id') . ' = :orderId')
-            ->where($db->quoteName('discount_type') . ' = :discountType')
-            ->bind(':orderId', $orderId)
-            ->bind(':discountType', $discountType);
-
-        $db->setQuery($query);
-
-        try {
-            $db->execute();
-            return true;
-        } catch (\Exception $e) {
-            return false;
-        }
     }
 }

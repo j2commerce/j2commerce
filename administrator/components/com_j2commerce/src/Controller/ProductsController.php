@@ -1639,14 +1639,22 @@ class ProductsController extends AdminController
         $db  = Factory::getContainer()->get('DatabaseDriver');
 
         $poptionValues = $app->getInput()->get('jform', [], 'array');
+        $productId     = $app->getInput()->getInt('product_id', 0);
 
         $response = ['success' => false, 'message' => ''];
 
         try {
             if (isset($poptionValues['poption_value']) && \is_array($poptionValues['poption_value'])) {
+                $owners = $this->optionValueProducts($db, array_map('intval', array_keys($poptionValues['poption_value'])));
+
+                // One save edits one product: the posted one, or the owner of the first posted row.
+                $productId = $productId > 0 ? $productId : ($owners[(int) array_key_first($poptionValues['poption_value'])] ?? 0);
+                $skipped   = 0;
+
                 foreach ($poptionValues['poption_value'] as $povId => $data) {
                     $povId = (int) $povId;
-                    if ($povId <= 0) {
+                    if ($povId <= 0 || !isset($owners[$povId]) || $owners[$povId] !== $productId) {
+                        $skipped++;
                         continue;
                     }
 
@@ -1683,6 +1691,13 @@ class ProductsController extends AdminController
 
                     $db->setQuery($query);
                     $db->execute();
+                }
+
+                if ($skipped > 0) {
+                    $response['message'] = Text::_('COM_J2COMMERCE_INVALID_DATA');
+                    $this->sendJson($response);
+
+                    return;
                 }
             }
 
@@ -2623,9 +2638,16 @@ class ProductsController extends AdminController
 
         $db        = Factory::getContainer()->get('DatabaseDriver');
         $variantId = $app->getInput()->getInt('variant_id', 0);
+        $productId = $app->getInput()->getInt('product_id', 0);
 
-        if ($variantId <= 0) {
+        if ($variantId <= 0 || $productId <= 0) {
             $response['message'] = Text::_('COM_J2COMMERCE_INVALID_DATA');
+            $this->sendJson($response);
+            return;
+        }
+
+        if (!(new VariantMatrixService($this->factory))->childVariant($productId, $variantId)) {
+            $response['message'] = Text::_('COM_J2COMMERCE_ERR_VARIANT_NOT_IN_PRODUCT');
             $this->sendJson($response);
             return;
         }
@@ -2745,6 +2767,28 @@ class ProductsController extends AdminController
     private static function formPrefix(string $prefix, string $default): string
     {
         return preg_match('/^[A-Za-z0-9_\[\]]+$/D', $prefix) === 1 ? $prefix : $default;
+    }
+
+    /**
+     * @param   list<int>  $povIds
+     *
+     * @return  array<int,int>  product option value id => owning product id
+     */
+    private function optionValueProducts(DatabaseInterface $db, array $povIds): array
+    {
+        $povIds = array_values(array_filter($povIds, static fn (int $id): bool => $id > 0));
+
+        if ($povIds === []) {
+            return [];
+        }
+
+        $query = $db->getQuery(true)
+            ->select([$db->quoteName('pov.j2commerce_product_optionvalue_id'), $db->quoteName('po.product_id')])
+            ->from($db->quoteName('#__j2commerce_product_optionvalues', 'pov'))
+            ->join('INNER', $db->quoteName('#__j2commerce_product_options', 'po'), $db->quoteName('po.j2commerce_productoption_id') . ' = ' . $db->quoteName('pov.productoption_id'))
+            ->whereIn($db->quoteName('pov.j2commerce_product_optionvalue_id'), $povIds);
+
+        return array_map('intval', $db->setQuery($query)->loadAssocList('j2commerce_product_optionvalue_id', 'product_id'));
     }
 
     /** Resolve parent option values — parent_id stores a global option_id, not a productoption_id */

@@ -137,7 +137,7 @@ class InvoicetemplateModel extends AdminModel
         }
 
         // Parity with EmailtemplateModel: a file-based body source is held to core.admin
-        if (($validData['body_source'] ?? '') === 'file'
+        if ($this->effectiveBodySource($validData) === 'file'
             && !Factory::getApplication()->getIdentity()->authorise('core.admin')
         ) {
             $this->setError(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'));
@@ -145,6 +145,19 @@ class InvoicetemplateModel extends AdminModel
         }
 
         return $validData;
+    }
+
+    // A save that omits body_source keeps the stored one, so the gate reads the stored row too.
+    private function effectiveBodySource(array $data): string
+    {
+        if (isset($data['body_source'])) {
+            return (string) $data['body_source'];
+        }
+
+        $table = $this->getTable();
+        $id    = (int) ($data[$table->getKeyName()] ?? 0) ?: (int) $this->getState($this->getName() . '.id');
+
+        return $id > 0 && $table->load($id) ? (string) $table->body_source : '';
     }
 
     /**

@@ -14,6 +14,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Controller;
 
 \defined('_JEXEC') or die;
 
+use J2Commerce\Component\J2commerce\Administrator\Api\ProductApiSchema;
 use J2Commerce\Component\J2commerce\Administrator\Helper\UtilitiesHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
@@ -169,6 +170,11 @@ class ProductpriceController extends FormController
         return $append;
     }
 
+    private static function validPrice(float $price): bool
+    {
+        return is_finite($price) && $price >= 0 && $price <= ProductApiSchema::PRICE_MAX;
+    }
+
     /**
      * Create a new product price via AJAX.
      *
@@ -184,6 +190,11 @@ class ProductpriceController extends FormController
             return;
         }
 
+        if (!$this->app->getIdentity()->authorise('core.create', 'com_j2commerce')) {
+            $this->sendJsonResponse(false, Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'));
+            return;
+        }
+
         $app  = Factory::getApplication();
         $data = $this->input->get('jform', [], 'array');
 
@@ -193,6 +204,11 @@ class ProductpriceController extends FormController
 
         if (!$variantId) {
             $this->sendJsonResponse(false, Text::_('COM_J2COMMERCE_ERROR_INVALID_VARIANT'));
+            return;
+        }
+
+        if (!self::validPrice($price)) {
+            $this->sendJsonResponse(false, Text::_('COM_J2COMMERCE_ERROR_INVALID_PRICE'));
             return;
         }
 
@@ -235,6 +251,11 @@ class ProductpriceController extends FormController
             return;
         }
 
+        if (!$this->app->getIdentity()->authorise('core.edit', 'com_j2commerce')) {
+            $this->sendJsonResponse(false, Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'));
+            return;
+        }
+
         $app    = Factory::getApplication();
         $prices = $this->input->get('jform', [], 'array')['prices'] ?? [];
 
@@ -251,6 +272,11 @@ class ProductpriceController extends FormController
             $priceId = (int) $priceId;
 
             if ($priceId <= 0) {
+                continue;
+            }
+
+            if (isset($priceData['price']) && !self::validPrice((float) $priceData['price'])) {
+                $errors[] = Text::_('COM_J2COMMERCE_ERROR_INVALID_PRICE');
                 continue;
             }
 
@@ -277,8 +303,12 @@ class ProductpriceController extends FormController
                 'date_from'                  => $this->convertDateToMysql($priceData['date_from'] ?? ''),
                 'date_to'                    => $this->convertDateToMysql($priceData['date_to'] ?? ''),
                 'customer_group_id'          => isset($priceData['customer_group_id']) ? (int) $priceData['customer_group_id'] : null,
-                'price'                      => isset($priceData['price']) ? (float) $priceData['price'] : 0,
             ];
+
+            // An absent price leaves the stored one alone rather than zeroing it.
+            if (isset($priceData['price'])) {
+                $updateData->price = (float) $priceData['price'];
+            }
 
             try {
                 // Nulls are written, so an emptied date range clears the stored one.
@@ -309,6 +339,11 @@ class ProductpriceController extends FormController
         // Check for request forgeries
         if (!Session::checkToken()) {
             $this->sendJsonResponse(false, Text::_('JINVALID_TOKEN'));
+            return;
+        }
+
+        if (!$this->app->getIdentity()->authorise('core.delete', 'com_j2commerce')) {
+            $this->sendJsonResponse(false, Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'));
             return;
         }
 

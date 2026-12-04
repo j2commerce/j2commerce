@@ -55,6 +55,38 @@ class CategorywizardController extends BaseController
         return true;
     }
 
+    // The wizard writes com_content articles/categories and com_menus items directly, so it needs their create rights too.
+    private function requireCoreCreate(bool $article): bool
+    {
+        $user = $this->app->getIdentity();
+
+        if (!$user->authorise('core.create', 'com_content') || !$user->authorise('core.create', 'com_menus')
+            || ($article && !$user->authorise('core.edit.state', 'com_content'))) {
+            $this->jsonError(Text::_('JLIB_APPLICATION_ERROR_CREATE_RECORD_NOT_PERMITTED'), 403);
+            return false;
+        }
+
+        return true;
+    }
+
+    private function canCreateIn(int $categoryId): bool
+    {
+        return $this->app->getIdentity()->authorise('core.create', 'com_content.category.' . $categoryId);
+    }
+
+    // A new top-level category is covered by the component check; an existing one needs its own create right.
+    private function requireShopCategoryAccess(string $name, DatabaseInterface $db): bool
+    {
+        $existingId = CategoryWizardHelper::findShopCategory($name, $db);
+
+        if ($existingId > 0 && !$this->canCreateIn($existingId)) {
+            $this->jsonError(Text::_('JLIB_APPLICATION_ERROR_CREATE_RECORD_NOT_PERMITTED'), 403);
+            return false;
+        }
+
+        return true;
+    }
+
     /**
      * GET — detect template and subtemplate availability.
      * No CSRF needed (read-only, no side effects).
@@ -113,7 +145,7 @@ class CategorywizardController extends BaseController
             return;
         }
 
-        if (!$this->requireAdmin()) {
+        if (!$this->requireAdmin() || !$this->requireCoreCreate(true)) {
             return;
         }
 
@@ -145,6 +177,10 @@ class CategorywizardController extends BaseController
 
         try {
             $db = $this->getDb();
+
+            if (!$this->requireShopCategoryAccess('Shop', $db)) {
+                return;
+            }
 
             // 1. Find or create root "Shop" category
             $categoryId = CategoryWizardHelper::findOrCreateShopCategory('Shop', $db);
@@ -244,7 +280,7 @@ class CategorywizardController extends BaseController
             return;
         }
 
-        if (!$this->requireAdmin()) {
+        if (!$this->requireAdmin() || !$this->requireCoreCreate(false)) {
             return;
         }
 
@@ -275,6 +311,10 @@ class CategorywizardController extends BaseController
         try {
             $db = $this->getDb();
 
+            if (!$this->requireShopCategoryAccess($rootCategoryName, $db)) {
+                return;
+            }
+
             // 1. Create root "Shop" category (used as parent for new categories)
             $rootCategoryId = CategoryWizardHelper::findOrCreateShopCategory($rootCategoryName, $db);
 
@@ -290,7 +330,7 @@ class CategorywizardController extends BaseController
                 foreach ($existingCategoryIds as $existingId) {
                     $existingId = (int) $existingId;
 
-                    if ($existingId <= 0) {
+                    if ($existingId <= 0 || !$this->canCreateIn($existingId)) {
                         continue;
                     }
 
