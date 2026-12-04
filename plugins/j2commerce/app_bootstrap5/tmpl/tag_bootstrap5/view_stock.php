@@ -22,7 +22,7 @@ use Joomla\CMS\Language\Text;
         <?php if ($this->product->variant->availability) : ?>
             <?php $stockText = J2CommerceHelper::product()->displayStock($this->product->variant, $this->params); ?>
             <span class="<?php echo $stockText !== '' ? 'in-stock' : 'd-none'; ?>">
-                <?php echo $stockText; ?>
+                <?php echo $this->escape($stockText); ?>
             </span>
         <?php else : ?>
             <span class="out-of-stock">

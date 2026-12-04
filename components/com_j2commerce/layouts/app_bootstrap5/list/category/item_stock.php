@@ -48,5 +48,5 @@ if (!$inStock) {
 $show = $productHelper->validateVariableProduct($product);
 ?>
 <div class="j2commerce-product-stock small p-2 text-center <?php echo $stockClass; ?><?php echo !$show && ($showCart ?? false) ? ' invisible' : ''; ?>">
-    <?php echo $stockText; ?>
+    <?php echo htmlspecialchars($stockText, ENT_QUOTES, 'UTF-8'); ?>
 </div>

@@ -1356,13 +1356,21 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
         // List surfaces only — the setting lives in the categoryview fieldset and must
         // not reach a single article. buildArticleParams() hands back a fresh clone per
         // call, so shortcodes elsewhere keep the component default.
-        if (\in_array($context, ['com_content.category', 'com_content.featured'], true)) {
+        $isList = \in_array($context, ['com_content.category', 'com_content.featured'], true);
+
+        if ($isList) {
             $displayData['params']->set(
                 'list_show_cart',
                 (int) $this->params->get('category_product_options', 1)
             );
         }
 
+        // buildDisplayData('full') forces SKU, UPC and stock on; the per-view settings override that.
+        $viewPrefix = $isList ? 'category' : 'item';
+
+        $displayData['showSku']     = (bool) $this->params->get($viewPrefix . '_show_sku', 1);
+        $displayData['showUpc']     = (bool) $this->params->get($viewPrefix . '_show_upc', 1);
+        $displayData['showStock']   = (bool) $this->params->get($viewPrefix . '_show_stock', 1);
         $displayData['showCart']    = true;
         $displayData['showPrice']   = true;
         $displayData['showTitle']   = false;
