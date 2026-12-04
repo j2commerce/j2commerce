@@ -14,6 +14,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Controller;
 
 \defined('_JEXEC') or die;
 
+use J2Commerce\Component\J2commerce\Administrator\Api\ProductApiSchema;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\Form;
 use Joomla\CMS\Language\Text;
@@ -40,6 +41,12 @@ class AdvancedpricingController extends AdminController
     public function batch(): void
     {
         $this->checkToken();
+
+        if (!$this->app->getIdentity()->authorise('core.edit', 'com_j2commerce')) {
+            $this->setMessage(Text::_('JLIB_APPLICATION_ERROR_EDIT_NOT_PERMITTED'), 'error');
+            $this->setRedirect(Route::_('index.php?option=com_j2commerce&view=advancedpricing', false));
+            return;
+        }
 
         $cids = $this->input->get('cid', [], 'array');
         $cids = ArrayHelper::toInteger($cids);
@@ -109,6 +116,12 @@ class AdvancedpricingController extends AdminController
     {
         $this->checkToken();
 
+        if (!$this->app->getIdentity()->authorise('core.edit', 'com_j2commerce')) {
+            $this->setMessage(Text::_('JLIB_APPLICATION_ERROR_EDIT_NOT_PERMITTED'), 'error');
+            $this->setRedirect(Route::_('index.php?option=com_j2commerce&view=advancedpricing', false));
+            return;
+        }
+
         $cids = $this->input->get('cid', [], 'array');
         $cids = ArrayHelper::toInteger($cids);
         $cids = array_filter($cids);
@@ -159,6 +172,11 @@ class AdvancedpricingController extends AdminController
             return;
         }
 
+        if (!$this->app->getIdentity()->authorise('core.edit', 'com_j2commerce')) {
+            $this->sendJsonResponse(false, Text::_('JLIB_APPLICATION_ERROR_EDIT_NOT_PERMITTED'));
+            return;
+        }
+
         $priceId = $this->input->post->getInt('productprice_id', 0);
         $price   = $this->input->post->getFloat('price', 0.0);
 
@@ -167,7 +185,7 @@ class AdvancedpricingController extends AdminController
             return;
         }
 
-        if ($price < 0) {
+        if (!is_finite($price) || $price < 0 || $price > ProductApiSchema::PRICE_MAX) {
             $this->sendJsonResponse(false, Text::_('COM_J2COMMERCE_ERROR_INVALID_PRICE'));
             return;
         }

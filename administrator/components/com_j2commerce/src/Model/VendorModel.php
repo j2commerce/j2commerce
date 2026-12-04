@@ -242,8 +242,20 @@ class VendorModel extends AdminModel
             }
         }
 
+        // The linked address always comes from the stored vendor row, never from the request.
+        $data['address_id'] = 0;
+        $vendorId           = (int) ($data['j2commerce_vendor_id'] ?? 0);
+
+        if ($vendorId > 0) {
+            $vendor = $this->getTable();
+
+            if ($vendor->load($vendorId)) {
+                $data['address_id'] = (int) $vendor->address_id;
+            }
+        }
+
         // Save or create address record
-        if (!empty($data['address_id']) && $data['address_id'] > 0) {
+        if ($data['address_id'] > 0) {
             // Update existing address
             $addressData['j2commerce_address_id'] = $data['address_id'];
             $this->saveAddress($addressData);
