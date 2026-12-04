@@ -685,7 +685,7 @@ class Variable implements ProductApiHandlerInterface
         $pluginHelper  = J2CommerceHelper::plugin();
 
         $options = $input->get('product_option', [], 'ARRAY');
-        $options = \is_array($options) ? array_filter($options) : [];
+        $options = \is_array($options) ? ProductHelper::normalizeOptionSelection($options) : [];
 
         if (empty($options)) {
             return [];

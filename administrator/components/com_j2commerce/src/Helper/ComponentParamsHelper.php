@@ -51,6 +51,7 @@ class ComponentParamsHelper
         'queue_key',
         'plg_j2commerce_inventory_control_timestamp',
         'attachmentfolderpath',
+        'email_admin_site_root',
     ];
 
     /** Bounded so a busy row cannot hold a cron run open. */

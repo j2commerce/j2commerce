@@ -14,6 +14,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Helper;
 
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
+use Joomla\CMS\Filter\InputFilter;
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Language;
 use Joomla\CMS\Language\LanguageHelper;
@@ -48,6 +49,9 @@ class EmailHelper
 {
     /** Site directories an inline image reference may resolve within, relative to JPATH_ROOT. */
     private const INLINE_IMAGE_ROOTS = ['images', 'media'];
+
+    /** Extension-params key: the site root a store manager last opened the backend at. */
+    private const ADMIN_SITE_ROOT_KEY = 'email_admin_site_root';
 
     /** Nesting depth [IF:]/[IFNOT:] blocks are resolved to — one pass per level. */
     private const MAX_CONDITIONAL_PASSES = 10;
@@ -937,16 +941,16 @@ class EmailHelper
 
         // [BANK_TRANSFER_INFORMATION] stays pinned to that one plugin for templates already
         // using it; [PAYMENT_INSTRUCTIONS] carries whichever plugin took the order.
-        $bankTransferInfo    = '';
-        $paymentInstructions = J2CommerceHelper::getPaymentInstructions($order);
-
-        if (isset($order->order_params) && !empty($order->order_params)) {
-            $orderParams = json_decode($order->order_params);
-
-            if (isset($orderParams->payment_banktransfer)) {
-                $bankTransferInfo = $orderParams->payment_banktransfer;
-            }
-        }
+        // Both are substituted as HTML, so they pass the same safe-HTML filter the plugin
+        // parameter they come from is saved through.
+        $safeHtml = InputFilter::getInstance(
+            [],
+            [],
+            InputFilter::ONLY_BLOCK_DEFINED_TAGS,
+            InputFilter::ONLY_BLOCK_DEFINED_ATTRIBUTES
+        );
+        $paymentInstructions = $safeHtml->clean(J2CommerceHelper::getPaymentInstructions($order), 'html');
+        $bankTransferInfo    = $safeHtml->clean(J2CommerceHelper::getPaymentInstructions($order, 'payment_banktransfer'), 'html');
 
         // Format currency
         $formattedTotal = CurrencyHelper::format(
@@ -3629,7 +3633,7 @@ class EmailHelper
      *
      * @return  array{0: string, 1: string}
      */
-    private static function emailSiteRoots(): array
+    public static function emailSiteRoots(): array
     {
         $configured = self::configuredSiteRoot();
 
@@ -3639,6 +3643,13 @@ class EmailHelper
         // request in the scheduler/console case, so there is nothing to upgrade against.
         if ($configured !== '' && !empty($_SERVER['HTTP_HOST']) && Uri::getInstance()->isSsl()) {
             $configured = str_replace('http://', 'https://', $configured);
+        }
+
+        // Unconfigured, the request's Host header is not a trusted link base: use the root a store
+        // manager last opened the backend at (rememberAdminSiteRoot()), so mail links follow the
+        // store's real host; Uri::root() is left only for a store whose backend was never opened.
+        if ($configured === '') {
+            $configured = trim((string) ComponentHelper::getParams('com_j2commerce')->get(self::ADMIN_SITE_ROOT_KEY, ''));
         }
 
         $uri        = $configured !== '' ? Uri::getInstance($configured) : null;
@@ -3689,6 +3700,32 @@ class EmailHelper
         $liveSite = trim((string) Factory::getApplication()->get('live_site', ''));
 
         return $liveSite !== '' ? $liveSite : trim((string) ComponentHelper::getParams('com_j2commerce')->get('email_site_url', ''));
+    }
+
+    /**
+     * Record the site root of an authenticated backend request as the mail-link base for a store
+     * with no Live Site and no Email Site URL. Local and IP-address hosts are not recorded, and the
+     * value is written only when it changes.
+     */
+    public static function rememberAdminSiteRoot(): void
+    {
+        $app = Factory::getApplication();
+
+        if (!$app->isClient('administrator') || self::configuredSiteRoot() !== ''
+            || !$app->getIdentity()?->authorise('core.admin', 'com_j2commerce')) {
+            return;
+        }
+
+        $root = (string) preg_replace('#/administrator/?$#', '', rtrim(Uri::root(), '/'));
+        $host = strtolower((string) Uri::getInstance($root)->getHost());
+
+        if ($host === '' || $host === 'localhost' || str_ends_with($host, '.localhost')
+            || filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false
+            || $root === trim((string) ComponentHelper::getParams('com_j2commerce')->get(self::ADMIN_SITE_ROOT_KEY, ''))) {
+            return;
+        }
+
+        ComponentParamsHelper::set(self::ADMIN_SITE_ROOT_KEY, $root);
     }
 
     /** Absolute frontend URL for a link that leaves in an email, built the same way from any app. */

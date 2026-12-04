@@ -88,7 +88,7 @@ class CartDownloadable
 
         // Get product options
         $options = $app->getInput()->get('product_option', [], 'ARRAY');
-        $options = \is_array($options) ? array_filter($options) : [];
+        $options = \is_array($options) ? ProductHelper::normalizeOptionSelection($options) : [];
 
         // Validate required product options
         if (!empty($product->product_options)) {

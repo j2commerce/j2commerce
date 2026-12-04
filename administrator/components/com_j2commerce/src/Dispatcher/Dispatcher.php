@@ -14,6 +14,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Dispatcher;
 
 \defined('_JEXEC') or die;
 
+use J2Commerce\Component\J2commerce\Administrator\Helper\EmailHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use Joomla\CMS\Dispatcher\ComponentDispatcher;
 
@@ -47,6 +48,8 @@ class Dispatcher extends ComponentDispatcher
         $strapper = J2CommerceHelper::strapper();
         $strapper->addJS();
         $strapper->addCSS();
+
+        EmailHelper::rememberAdminSiteRoot();
 
         // Continue with normal dispatch
         parent::dispatch();

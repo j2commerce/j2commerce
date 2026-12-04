@@ -311,7 +311,7 @@ class CartOrder
                 $basePrice              = (float) ($item->pricing->price ?? $item->variant_price ?? 0);
                 $optionPrice            = (float) ($item->option_price ?? 0);
                 $quantity               = (float) ($item->product_qty ?? 1);
-                $item->product_subtotal = ($basePrice + $optionPrice) * $quantity;
+                $item->product_subtotal = ProductHelper::priceWithOptions($basePrice, $optionPrice) * $quantity;
             }
 
             $transformedItems[] = $item;
@@ -582,7 +582,7 @@ class CartOrder
                 ? (float) ($pricing->price ?? 0)
                 : (float) ($item->price ?? $item->variant_price ?? 0);
 
-            $itemPrice += (float) ($item->option_price ?? 0);
+            $itemPrice = ProductHelper::priceWithOptions($itemPrice, (float) ($item->option_price ?? 0));
 
             // Allow plugins to modify item price and add discounts
             // onJ2CommerceGetDiscountedPrice signature: (&$price, &$item, $add_totals, &$order)
@@ -1873,7 +1873,7 @@ class CartOrder
 
         // Add option price
         $optionPrice = (float) ($item->option_price ?? $item->orderitem_option_price ?? 0);
-        $unitPrice   = $basePrice + $optionPrice;
+        $unitPrice   = ProductHelper::priceWithOptions($basePrice, $optionPrice);
 
         $taxProfileId = (int) ($item->taxprofile_id ?? $item->orderitem_taxprofile_id ?? 0);
 
@@ -2412,8 +2412,8 @@ class CartOrder
             // Same fallback chain calculateTotals() used to build the price it handed the plugins,
             // so an item without a pricing object cannot read as discounted here when it is not.
             $basePrice   = (float) ($pricing->price ?? $item->price ?? $item->variant_price ?? 0);
-            $optionPrice = (float) ($item->option_price ?? 0);
-            $grossUnit   = $basePrice + $optionPrice;
+            $grossUnit   = ProductHelper::priceWithOptions($basePrice, (float) ($item->option_price ?? 0));
+            $optionPrice = $grossUnit - $basePrice;
 
             // Only the discount a plugin baked into the price is a LINE discount. One booked
             // through increase_coupon_discount_amount() is order-level money — it has its own
