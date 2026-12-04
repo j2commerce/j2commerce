@@ -50,6 +50,9 @@ class CartOrder
      */
     protected array $taxRates = [];
 
+    /** The applyLineTax() key of each $taxRates row, by position. */
+    private array $taxRateKeys = [];
+
     /**
      * Shipping rate data.
      *
@@ -606,6 +609,7 @@ class CartOrder
         $this->order_subtotal = $subtotal;
         $this->order_tax      = $taxTotal;
         $this->taxRates       = array_values($taxRates);
+        $this->taxRateKeys    = array_keys($taxRates);
         // When prices are stored inclusive of tax the subtotal already contains the tax;
         // adding taxTotal again would double-count it.
         $this->order_total = $isIncludingTax ? $subtotal : $subtotal + $taxTotal;
@@ -632,6 +636,11 @@ class CartOrder
         array &$taxRates
     ): float {
         $taxprofileId = (int) ($item->taxprofile_id ?? 0);
+
+        // This line's part of each rate row, so a discount on this line alone can be taken off
+        // exactly the rows it fed (recalculateTaxAfterDiscounts()). Reset first: an untaxed line
+        // must not keep parts from an earlier build of the same item.
+        $item->orderitem_tax_parts = [];
 
         $ratesets = $taxprofileId > 0 && !empty($customerGeozones)
             ? $this->getTaxRatesForProfile($taxprofileId, $customerGeozones)
@@ -685,6 +694,7 @@ class CartOrder
             }
 
             $taxRates[$rateKey]->tax_amount += $rateAmount;
+            $item->orderitem_tax_parts[$rateKey] = ($item->orderitem_tax_parts[$rateKey] ?? 0.0) + $rateAmount;
         }
 
         $item->orderitem_tax         = $itemTaxTotal;
@@ -737,17 +747,56 @@ class CartOrder
         $netTaxable = max(0.0, $this->order_subtotal - $taxableDiscount);
         $ratio      = $netTaxable / $this->order_subtotal;
 
-        // Scale each tax rate entry proportionally
         $oldTaxTotal = $this->order_tax;
         $newTaxTotal = 0.0;
 
-        foreach ($this->taxRates as $taxRate) {
-            $taxRate->tax_amount = round($taxRate->tax_amount * $ratio, 4);
-            $newTaxTotal += $taxRate->tax_amount;
-        }
+        // A product coupon's money sits on the lines it covers; whatever else reduces the price is
+        // spread over every line by its value. Each line is then taxed on what is left of it, so a
+        // discount on an untaxed line takes no tax off a taxed one. With no product coupon every
+        // line's ratio equals $ratio and this reduces to the plain proportional scaling.
+        $lineShareTotal = 0.0;
 
         foreach ($this->items as $item) {
-            $item->orderitem_tax = (float) ($item->orderitem_tax ?? 0) * $ratio;
+            $lineShareTotal += (float) ($item->coupon_line_discount ?? 0);
+        }
+
+        if ($lineShareTotal > 0) {
+            // The rest is spread by what each line has left after its product coupon, so none of it
+            // lands on a line the coupon already took to zero.
+            $spread    = max(0.0, $taxableDiscount - $lineShareTotal);
+            $rateSums  = array_fill_keys($this->taxRateKeys, 0.0);
+            $leftTotal = 0.0;
+
+            foreach ($this->items as $item) {
+                $gross = (float) ($item->orderitem_effective_price ?? 0) * (float) ($item->product_qty ?? 1);
+                $leftTotal += max(0.0, $gross - (float) ($item->coupon_line_discount ?? 0));
+            }
+
+            foreach ($this->items as $item) {
+                $gross     = (float) ($item->orderitem_effective_price ?? 0) * (float) ($item->product_qty ?? 1);
+                $left      = max(0.0, $gross - (float) ($item->coupon_line_discount ?? 0));
+                $lineRatio = $gross > 0 ? max(0.0, $left - ($leftTotal > 0 ? $spread * $left / $leftTotal : 0.0)) / $gross : $ratio;
+
+                $item->orderitem_tax = (float) ($item->orderitem_tax ?? 0) * $lineRatio;
+
+                foreach ($item->orderitem_tax_parts ?? [] as $rateKey => $part) {
+                    $rateSums[$rateKey] = ($rateSums[$rateKey] ?? 0.0) + $part * $lineRatio;
+                }
+            }
+
+            foreach ($this->taxRates as $index => $taxRate) {
+                $taxRate->tax_amount = round($rateSums[$this->taxRateKeys[$index] ?? ''] ?? $taxRate->tax_amount * $ratio, 4);
+                $newTaxTotal += $taxRate->tax_amount;
+            }
+        } else {
+            foreach ($this->taxRates as $taxRate) {
+                $taxRate->tax_amount = round($taxRate->tax_amount * $ratio, 4);
+                $newTaxTotal += $taxRate->tax_amount;
+            }
+
+            foreach ($this->items as $item) {
+                $item->orderitem_tax = (float) ($item->orderitem_tax ?? 0) * $ratio;
+            }
         }
 
         // Adjust order tax and total by the difference
@@ -1156,6 +1205,11 @@ class CartOrder
         $session    = Factory::getApplication()->getSession();
         $couponCode = $session->get('coupon', '', 'j2commerce');
 
+        // Cart items can be shared between builds in one request; a share from an earlier build must not carry over.
+        foreach ($this->items as $item) {
+            unset($item->coupon_line_discount);
+        }
+
         if (!empty($couponCode)) {
             try {
                 $mvcFactory = Factory::getApplication()
@@ -1207,13 +1261,45 @@ class CartOrder
                             return;
                         }
 
-                        $discount        = $this->calculateCouponDiscount($coupon);
+                        $lines = array_map(static fn (object $item): object => (object) [
+                            'product_id' => (int) ($item->product_id ?? 0),
+                            'quantity'   => (float) ($item->product_qty ?? 1),
+                            'unit_price' => (float) ($item->orderitem_effective_price ?? 0),
+                        ], $this->items);
+
+                        [$discount, $shares] = $couponModel->calculateDiscount($coupon, $lines, $this->order_subtotal);
+
+                        // Nothing in this cart earns money off (every covered line is free): refuse it
+                        // the way the admin side does, so it neither shows as applied nor uses up a use.
+                        if ($discount <= 0) {
+                            $this->coupons[] = (object) [
+                                'coupon_code' => $couponCode,
+                                'coupon_id'   => $coupon->j2commerce_coupon_id ?? 0,
+                                'discount'    => 0.0,
+                                'coupon_name' => $coupon->coupon_name ?? $couponCode,
+                                'is_expired'  => false,
+                                'is_rejected' => true,
+                                'error'       => Text::_('COM_J2COMMERCE_COUPON_NOT_APPLICABLE'),
+                            ];
+
+                            return;
+                        }
+
+                        $productShares = [];
+
+                        foreach ($shares as $key => $share) {
+                            $this->items[$key]->coupon_line_discount = $share;
+                            $productId                               = (int) ($this->items[$key]->product_id ?? 0);
+                            $productShares[$productId]               = ($productShares[$productId] ?? 0.0) + $share;
+                        }
+
                         $this->coupons[] = (object) [
-                            'coupon_code' => $couponCode,
-                            'coupon_id'   => $coupon->j2commerce_coupon_id ?? 0,
-                            'discount'    => $discount,
-                            'coupon_name' => $coupon->coupon_name ?? $couponCode,
-                            'is_expired'  => false,
+                            'coupon_code'    => $couponCode,
+                            'coupon_id'      => $coupon->j2commerce_coupon_id ?? 0,
+                            'discount'       => $discount,
+                            'coupon_name'    => $coupon->coupon_name ?? $couponCode,
+                            'is_expired'     => false,
+                            'product_shares' => $productShares,
                         ];
                         $this->order_discount += $discount;
                         $this->order_total -= $discount;
@@ -1223,29 +1309,6 @@ class CartOrder
                 // Silent fail - coupon not applied
             }
         }
-    }
-
-    /**
-     * Calculate coupon discount amount.
-     *
-     * @param   object  $coupon  Coupon object.
-     *
-     * @return  float
-     *
-     * @since   6.0.6
-     */
-    protected function calculateCouponDiscount(object $coupon): float
-    {
-        $discountType  = $coupon->value_type ?? 'percentage';
-        $discountValue = (float) ($coupon->value ?? 0);
-
-        // percentage, percentage_cart, percentage_product are all percentage-based
-        if (str_starts_with($discountType, 'percentage')) {
-            return ($this->order_subtotal * $discountValue) / 100;
-        }
-
-        // Fixed amount — cap at subtotal so discount never exceeds order value
-        return min($discountValue, $this->order_subtotal);
     }
 
     /**
@@ -2915,6 +2978,11 @@ class CartOrder
         $allDiscounts = [];
 
         foreach ($this->coupons as $coupon) {
+            // A coupon the build refused took nothing off; a row for it would count as a use.
+            if (!empty($coupon->is_expired) || !empty($coupon->is_rejected)) {
+                continue;
+            }
+
             $allDiscounts[] = [
                 'type'       => 'coupon',
                 'entity_id'  => (int) ($coupon->coupon_id ?? 0),
@@ -2923,6 +2991,9 @@ class CartOrder
                 'amount'     => (float) ($coupon->discount ?? 0),
                 'tax'        => 0.0,
                 'value_type' => 'fixed',
+                // Which products a product coupon's money sits on, so a later admin tax
+                // recalculation reduces tax on those lines and not across the whole order.
+                'params' => empty($coupon->product_shares) ? '{}' : json_encode(['product_shares' => $coupon->product_shares]),
             ];
         }
 
@@ -2985,7 +3056,7 @@ class CartOrder
                     $userId,
                     (float) $discount['amount'],
                     (float) ($discount['tax'] ?? 0),
-                    $db->quote('{}'),
+                    $db->quote($discount['params'] ?? '{}'),
                 ]));
 
             $db->setQuery($query);

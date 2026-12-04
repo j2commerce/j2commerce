@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS `#__j2commerce_coupons` (
   `max_value` varchar(255) NOT NULL,
   `free_shipping` int NOT NULL,
   `max_uses` int NOT NULL,
+  `max_quantity` int NOT NULL DEFAULT 0,
   `logged` int NOT NULL,
   `max_customer_uses` int NOT NULL,
   `valid_from` datetime DEFAULT NULL,
