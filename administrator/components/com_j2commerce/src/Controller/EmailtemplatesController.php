@@ -42,6 +42,12 @@ class EmailtemplatesController extends AdminController
         ];
     }
 
+    /** Reading templates needs the same action as the list view and the single-template controller. */
+    protected function readAction(): ?string
+    {
+        return 'j2commerce.viewsetup';
+    }
+
     /**
      * The prefix to use with controller messages.
      *
@@ -451,6 +457,13 @@ class EmailtemplatesController extends AdminController
     public function importProcess(): void
     {
         Session::checkToken() or die(Text::_('JINVALID_TOKEN'));
+
+        // Every imported row is a new record.
+        if (!$this->app->getIdentity()->authorise('core.create', 'com_j2commerce')) {
+            $this->setMessage(Text::_('JLIB_APPLICATION_ERROR_CREATE_RECORD_NOT_PERMITTED'), 'error');
+            $this->setRedirect(Route::_('index.php?option=' . $this->option . '&view=' . $this->view_list, false));
+            return;
+        }
 
         $file = $this->input->files->get('import_file');
 

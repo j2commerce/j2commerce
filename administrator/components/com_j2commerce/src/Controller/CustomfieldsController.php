@@ -93,6 +93,12 @@ class CustomfieldsController extends AdminController
     {
         $this->checkToken();
 
+        if (!$this->app->getIdentity()->authorise('core.edit', 'com_j2commerce')) {
+            $this->setMessage(Text::_('JLIB_APPLICATION_ERROR_EDIT_NOT_PERMITTED'), 'error');
+            $this->setRedirect(Route::_('index.php?option=com_j2commerce&view=customfields', false));
+            return;
+        }
+
         $pks = $this->input->post->get('cid', [], 'array');
         $pks = ArrayHelper::toInteger($pks);
         $pks = array_filter($pks);

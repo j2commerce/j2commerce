@@ -105,7 +105,7 @@ class MultiimageuploaderController extends BaseController
 
         $input    = $this->app->getInput();
         $file     = $input->files->get('file', [], 'array');
-        $fileMode = (int) $input->getInt('fileMode', 0);
+        $fileMode = $input->getInt('fileMode', 0) === 1 ? 1 : 0;
 
         if (empty($file['name'])) {
             $this->sendJson(false, 'No file uploaded');
@@ -247,6 +247,13 @@ class MultiimageuploaderController extends BaseController
         $input     = $this->app->getInput();
         $directory = $this->sanitizePath($input->getString('path', 'images'));
         $fullPath  = JPATH_ROOT . '/' . $directory;
+        $fileMode  = $input->getInt('fileMode', 0) === 1 ? 1 : 0;
+
+        // File mode lists the product downloadable files, so it carries the same action as upload().
+        if ($fileMode === 1 && !J2CommerceHelper::canAccess('j2commerce.editproducts')) {
+            $this->sendJson(false, 'Not authorized');
+            return;
+        }
 
         if (!is_dir($fullPath)) {
             $this->sendJson(true, '', ['folders' => [], 'files' => [], 'current_path' => $directory]);
@@ -264,7 +271,6 @@ class MultiimageuploaderController extends BaseController
         }
 
         $imageExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg'];
-        $fileMode  = $input->getInt('fileMode', 0);
         $files     = [];
 
         foreach (Folder::files($fullPath) as $fileName) {
