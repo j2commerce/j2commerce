@@ -49,7 +49,7 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
         <?php echo J2CommerceHelper::plugin()->eventWithHtml('BeforeDisplaySingleProductOption', [$this->product, &$option, $this->context])->getArgument('html', ''); ?>
 
         <?php if ($option['type'] === 'select' && !empty($option['optionvalue'])) : ?>
-            <div id="option-<?php echo $option['productoption_id']; ?>" class="option uk-margin-small-bottom">
+            <div id="option-<?php echo (int) $option['productoption_id']; ?>" class="option uk-margin-small-bottom">
                 <label class="uk-form-label uk-text-bold uk-margin-small-bottom uk-display-block">
                     <?php echo $esc(J2htmlHelper::translateKey($option['option_name'])); ?>
                     <?php if ($option['required']) : ?>
@@ -60,15 +60,15 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
                     'description' => $option['option_description'] ?? '',
                     'id'          => 'option-desc-' . (int) $option['productoption_id'],
                 ]); ?>
-                <select<?php echo ProductLayoutService::optionDescribedBy($option); ?> name="product_option[<?php echo $option['productoption_id']; ?>]"
+                <select<?php echo ProductLayoutService::optionDescribedBy($option); ?> name="product_option[<?php echo (int) $option['productoption_id']; ?>]"
                         data-is-variant="<?php echo !empty($option['is_variant']) ? '1' : '0'; ?>"
                         class="uk-select"
                         data-product-id="<?php echo $productId; ?>"
-                        data-option-id="<?php echo $option['productoption_id']; ?>"
-                        onchange="doAjaxPrice(<?php echo $productId; ?>, 'option-<?php echo $option['productoption_id']; ?>')">
+                        data-option-id="<?php echo (int) $option['productoption_id']; ?>"
+                        onchange="doAjaxPrice(<?php echo $productId; ?>, 'option-<?php echo (int) $option['productoption_id']; ?>')">
                     <option value="*"><?php echo $esc(Text::_('COM_J2COMMERCE_CHOOSE')); ?></option>
                     <?php foreach ($option['optionvalue'] as $optionValue) : ?>
-                        <option value="<?php echo $optionValue['product_optionvalue_id']; ?>"<?php echo ($defaultOptionValueId == $optionValue['product_optionvalue_id']) ? ' selected' : ''; ?>>
+                        <option value="<?php echo (int) $optionValue['product_optionvalue_id']; ?>"<?php echo ($defaultOptionValueId == $optionValue['product_optionvalue_id']) ? ' selected' : ''; ?>>
                             <?php echo $esc(J2htmlHelper::translateKey($optionValue['optionvalue_name'])); ?>
                             <?php if ($optionValue['product_optionvalue_price'] > 0 && $this->params->get('product_option_price', 1)) : ?>
                                 (
@@ -85,41 +85,41 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
         <?php endif; ?>
 
         <?php if ($option['type'] === 'radio' && !empty($option['optionvalue'])) : ?>
-            <fieldset id="option-<?php echo $option['productoption_id']; ?>" class="option uk-margin-small-bottom j2commerce-option-group"<?php echo ProductLayoutService::optionDescribedBy($option); ?>>
+            <fieldset id="option-<?php echo (int) $option['productoption_id']; ?>" class="option uk-margin-small-bottom j2commerce-option-group"<?php echo ProductLayoutService::optionDescribedBy($option); ?>>
                 <legend class="uk-form-label uk-text-bold uk-margin-small-bottom uk-display-block">
                     <?php echo $esc(J2htmlHelper::translateKey($option['option_name'])); ?>:
                     <?php if ($option['required']) : ?>
                         <span class="uk-text-danger">*</span>
                     <?php endif; ?>
-                    <span class="uk-text-normal uk-text-small uk-margin-small-left" id="radioOption<?php echo $option['productoption_id']; ?>"></span>
+                    <span class="uk-text-normal uk-text-small uk-margin-small-left" id="radioOption<?php echo (int) $option['productoption_id']; ?>"></span>
                 </legend>
                 <?php echo ProductLayoutService::renderLayout('productoption.description', [
                     'description' => $option['option_description'] ?? '',
                     'id'          => 'option-desc-' . (int) $option['productoption_id'],
                 ]); ?>
-                <div class="j2commerce-radio-options uk-flex uk-flex-wrap" style="gap:.5rem;" data-binded-label="#radioOption<?php echo $option['productoption_id']; ?>">
+                <div class="j2commerce-radio-options uk-flex uk-flex-wrap" style="gap:.5rem;" data-binded-label="#radioOption<?php echo (int) $option['productoption_id']; ?>">
                     <?php foreach ($option['optionvalue'] as $optionValue) : ?>
                         <input
                             type="radio"
-                            name="product_option[<?php echo $option['productoption_id']; ?>]"
+                            name="product_option[<?php echo (int) $option['productoption_id']; ?>]"
                             data-is-variant="<?php echo !empty($option['is_variant']) ? '1' : '0'; ?>"
-                            value="<?php echo $optionValue['product_optionvalue_id']; ?>"
-                            id="option-value-<?php echo $optionValue['product_optionvalue_id']; ?>"
+                            value="<?php echo (int) $optionValue['product_optionvalue_id']; ?>"
+                            id="option-value-<?php echo (int) $optionValue['product_optionvalue_id']; ?>"
                             class="uk-radio uk-hidden"
-                            onclick="doAjaxPrice(<?php echo $productId; ?>, 'option-<?php echo $option['productoption_id']; ?>')"
+                            onclick="doAjaxPrice(<?php echo $productId; ?>, 'option-<?php echo (int) $option['productoption_id']; ?>')"
                             <?php echo ($defaultOptionValueId == $optionValue['product_optionvalue_id']) ? 'checked' : ''; ?>
                             autocomplete="off"
                             data-product-id="<?php echo $productId; ?>"
-                            data-option-id="<?php echo $option['productoption_id']; ?>"
+                            data-option-id="<?php echo (int) $option['productoption_id']; ?>"
                         />
 
                         <?php if ($showOptionImages && !empty($optionValue['optionvalue_image'])) : ?>
-                            <label class="btn-image uk-display-inline-block" for="option-value-<?php echo $optionValue['product_optionvalue_id']; ?>" data-label="<?php echo $esc(J2htmlHelper::translateKey($optionValue['optionvalue_name'])); ?>">
+                            <label class="btn-image uk-display-inline-block" for="option-value-<?php echo (int) $optionValue['product_optionvalue_id']; ?>" data-label="<?php echo $esc(J2htmlHelper::translateKey($optionValue['optionvalue_name'])); ?>">
                                 <img class="optionvalue-image" src="<?php echo $esc(ImageHelper::getImageUrl($optionValue['optionvalue_image'])); ?>" alt="<?php echo $esc(J2htmlHelper::translateKey($optionValue['optionvalue_name'])); ?>" width="56" style="width:56px;" />
                                 <span class="uk-invisible"><?php echo $esc(J2htmlHelper::translateKey($optionValue['optionvalue_name'])); ?></span>
                             </label>
                         <?php else : ?>
-                            <label class="uk-button uk-button-small uk-button-default" for="option-value-<?php echo $optionValue['product_optionvalue_id']; ?>" data-label="<?php echo $esc(J2htmlHelper::translateKey($optionValue['optionvalue_name'])); ?>">
+                            <label class="uk-button uk-button-small uk-button-default" for="option-value-<?php echo (int) $optionValue['product_optionvalue_id']; ?>" data-label="<?php echo $esc(J2htmlHelper::translateKey($optionValue['optionvalue_name'])); ?>">
                                 <?php echo $esc(J2htmlHelper::translateKey($optionValue['optionvalue_name'])); ?>
                                 <?php if ($optionValue['product_optionvalue_price'] > 0 && $this->params->get('product_option_price', 1)) : ?>
                                     <?php if ($this->params->get('product_option_price_prefix', 1)) : ?>
@@ -170,7 +170,7 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
         <?php endif; ?>
 
         <?php if ($option['type'] === 'checkbox' && !empty($option['optionvalue'])) : ?>
-            <fieldset id="option-<?php echo $option['productoption_id']; ?>" class="option uk-margin-small-bottom j2commerce-option-group"<?php echo ProductLayoutService::optionDescribedBy($option); ?>>
+            <fieldset id="option-<?php echo (int) $option['productoption_id']; ?>" class="option uk-margin-small-bottom j2commerce-option-group"<?php echo ProductLayoutService::optionDescribedBy($option); ?>>
                 <legend class="uk-form-label uk-text-bold uk-margin-small-bottom uk-display-block">
                     <?php echo $esc(J2htmlHelper::translateKey($option['option_name'])); ?>:
                     <?php if ($option['required']) : ?>
@@ -185,14 +185,14 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
                     <?php foreach ($option['optionvalue'] as $optionValue) : ?>
                         <label class="uk-flex uk-flex-middle" style="gap:.25rem;">
                             <input<?php echo !empty($optionValue['product_optionvalue_default']) ? ' checked="checked"' : ''; ?> type="checkbox"
-                                   name="product_option[<?php echo $option['productoption_id']; ?>][]"
-                                   value="<?php echo $optionValue['product_optionvalue_id']; ?>"
-                                   id="option-value-<?php echo $optionValue['product_optionvalue_id']; ?>"
+                                   name="product_option[<?php echo (int) $option['productoption_id']; ?>][]"
+                                   value="<?php echo (int) $optionValue['product_optionvalue_id']; ?>"
+                                   id="option-value-<?php echo (int) $optionValue['product_optionvalue_id']; ?>"
                                    class="uk-checkbox"
                                    data-is-variant="<?php echo !empty($option['is_variant']) ? '1' : '0'; ?>"
-                                   onchange="doAjaxPrice(<?php echo $productId; ?>, 'option-<?php echo $option['productoption_id']; ?>')"
+                                   onchange="doAjaxPrice(<?php echo $productId; ?>, 'option-<?php echo (int) $option['productoption_id']; ?>')"
                                    data-product-id="<?php echo $productId; ?>"
-                                   data-option-id="<?php echo $option['productoption_id']; ?>" />
+                                   data-option-id="<?php echo (int) $option['productoption_id']; ?>" />
                             <?php if ($showOptionImages && !empty($optionValue['optionvalue_image'])) : ?>
                                 <img class="optionvalue-image"
                                      src="<?php echo $esc(ImageHelper::getImageUrl($optionValue['optionvalue_image'])); ?>"
@@ -216,8 +216,8 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
 
         <?php if (in_array($option['type'], ['text', 'number', 'email', 'url'], true)) : ?>
             <?php $text_option_params = J2CommerceHelper::platform()->getRegistry($option['option_params']); ?>
-            <div id="option-<?php echo $option['productoption_id']; ?>" class="option uk-margin-small-bottom">
-                <label class="uk-form-label uk-text-bold uk-margin-small-bottom uk-display-block" for="option-input-<?php echo $option['productoption_id']; ?>">
+            <div id="option-<?php echo (int) $option['productoption_id']; ?>" class="option uk-margin-small-bottom">
+                <label class="uk-form-label uk-text-bold uk-margin-small-bottom uk-display-block" for="option-input-<?php echo (int) $option['productoption_id']; ?>">
                     <?php echo $esc(J2htmlHelper::translateKey($option['option_name'])); ?>
                     <?php if ($option['required']) : ?>
                         <span class="uk-text-danger">*</span>
@@ -228,17 +228,17 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
                     'id'          => 'option-desc-' . (int) $option['productoption_id'],
                 ]); ?>
                 <input<?php echo ProductLayoutService::optionDescribedBy($option); ?> type="<?php echo $esc($option['type']); ?>"
-                       id="option-input-<?php echo $option['productoption_id']; ?>"
+                       id="option-input-<?php echo (int) $option['productoption_id']; ?>"
                        class="uk-input"
-                       name="product_option[<?php echo $option['productoption_id']; ?>]"
+                       name="product_option[<?php echo (int) $option['productoption_id']; ?>]"
                        value="<?php echo $esc($option['optionvalue'] ?? ''); ?>"
                        placeholder="<?php echo $esc((string) $text_option_params->get('place_holder', '')); ?>" />
             </div>
         <?php endif; ?>
 
         <?php if ($option['type'] === 'textarea') : ?>
-            <div id="option-<?php echo $option['productoption_id']; ?>" class="option uk-margin-small-bottom">
-                <label class="uk-form-label uk-text-bold uk-margin-small-bottom uk-display-block" for="option-textarea-<?php echo $option['productoption_id']; ?>">
+            <div id="option-<?php echo (int) $option['productoption_id']; ?>" class="option uk-margin-small-bottom">
+                <label class="uk-form-label uk-text-bold uk-margin-small-bottom uk-display-block" for="option-textarea-<?php echo (int) $option['productoption_id']; ?>">
                     <?php echo $esc(J2htmlHelper::translateKey($option['option_name'])); ?>
                     <?php if ($option['required']) : ?>
                         <span class="uk-text-danger">*</span>
@@ -248,9 +248,9 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
                     'description' => $option['option_description'] ?? '',
                     'id'          => 'option-desc-' . (int) $option['productoption_id'],
                 ]); ?>
-                <textarea<?php echo ProductLayoutService::optionDescribedBy($option); ?> id="option-textarea-<?php echo $option['productoption_id']; ?>"
+                <textarea<?php echo ProductLayoutService::optionDescribedBy($option); ?> id="option-textarea-<?php echo (int) $option['productoption_id']; ?>"
                           class="uk-textarea"
-                          name="product_option[<?php echo $option['productoption_id']; ?>]"
+                          name="product_option[<?php echo (int) $option['productoption_id']; ?>]"
                           cols="20" rows="5"><?php echo $esc($option['optionvalue'] ?? ''); ?></textarea>
             </div>
         <?php endif; ?>
@@ -282,8 +282,8 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
         <?php endif; ?>
 
         <?php if ($option['type'] === 'date') : ?>
-            <?php $element_date = 'j2commerce_date_' . $option['productoption_id']; ?>
-            <div id="option-<?php echo $option['productoption_id']; ?>" class="option uk-margin-small-bottom">
+            <?php $element_date = 'j2commerce_date_' . (int) $option['productoption_id']; ?>
+            <div id="option-<?php echo (int) $option['productoption_id']; ?>" class="option uk-margin-small-bottom">
                 <label class="uk-form-label uk-text-bold uk-margin-small-bottom uk-display-block" for="<?php echo $element_date; ?>">
                     <?php echo $esc(J2htmlHelper::translateKey($option['option_name'])); ?>
                     <?php if ($option['required']) : ?>
@@ -295,7 +295,7 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
                     'id'          => 'option-desc-' . (int) $option['productoption_id'],
                 ]); ?>
                 <?php echo J2CommerceHelper::strapper()->addDatePicker(
-                    'product_option[' . $option['productoption_id'] . ']',
+                    'product_option[' . (int) $option['productoption_id'] . ']',
                     $element_date,
                     (string) ($option['optionvalue'] ?? ''),
                     $option['option_params'],
@@ -308,8 +308,8 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
         <?php endif; ?>
 
         <?php if ($option['type'] === 'datetime') : ?>
-            <?php $element_datetime = 'j2commerce_datetime_' . $option['productoption_id']; ?>
-            <div id="option-<?php echo $option['productoption_id']; ?>" class="option uk-margin-small-bottom">
+            <?php $element_datetime = 'j2commerce_datetime_' . (int) $option['productoption_id']; ?>
+            <div id="option-<?php echo (int) $option['productoption_id']; ?>" class="option uk-margin-small-bottom">
                 <label class="uk-form-label uk-text-bold uk-margin-small-bottom uk-display-block" for="<?php echo $element_datetime; ?>">
                     <?php echo $esc(J2htmlHelper::translateKey($option['option_name'])); ?>
                     <?php if ($option['required']) : ?>
@@ -321,7 +321,7 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
                     'id'          => 'option-desc-' . (int) $option['productoption_id'],
                 ]); ?>
                 <?php echo J2CommerceHelper::strapper()->addDateTimePicker(
-                    'product_option[' . $option['productoption_id'] . ']',
+                    'product_option[' . (int) $option['productoption_id'] . ']',
                     $element_datetime,
                     (string) ($option['optionvalue'] ?? ''),
                     $option['option_params'],
@@ -335,7 +335,7 @@ $uploadAjax  = Route::_('index.php?option=com_j2commerce&view=carts&task=carts.u
 
         <?php echo J2CommerceHelper::plugin()->eventWithHtml('AfterDisplaySingleProductOption', [$this->product, $option, $this->context])->getArgument('html', ''); ?>
 
-        <div id="ChildOptions<?php echo $option['productoption_id']; ?>"></div>
+        <div id="ChildOptions<?php echo (int) $option['productoption_id']; ?>"></div>
 
     <?php endforeach; ?>
 </div>
