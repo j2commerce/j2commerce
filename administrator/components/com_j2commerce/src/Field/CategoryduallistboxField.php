@@ -35,6 +35,13 @@ class CategoryduallistboxField extends DuallistboxField
     {
         $options = parent::getOptions();
 
+        // Stored selections stay listed even when unpublished or gone, so that saving the form cannot drop them.
+        $selected = array_values(array_unique(array_filter(
+            array_map('intval', $this->processValue($this->value)),
+            static fn (int $id): bool => $id > 0
+        )));
+        $listed = [];
+
         try {
             $db = Factory::getContainer()->get(DatabaseInterface::class);
 
@@ -46,9 +53,15 @@ class CategoryduallistboxField extends DuallistboxField
                 ])
                 ->from($db->quoteName('#__categories'))
                 ->where($db->quoteName('extension') . ' = ' . $db->quote('com_content'))
-                ->where($db->quoteName('published') . ' = 1')
                 ->order($db->quoteName('lft') . ' ASC');
 
+            $visible = $db->quoteName('published') . ' = 1';
+
+            if ($selected) {
+                $visible = '(' . $visible . ' OR ' . $db->quoteName('id') . ' IN (' . implode(',', $query->bindArray($selected)) . '))';
+            }
+
+            $query->where($visible);
             $db->setQuery($query);
             $categories = $db->loadObjectList();
 
@@ -56,6 +69,7 @@ class CategoryduallistboxField extends DuallistboxField
                 foreach ($categories as $category) {
                     $indent    = str_repeat('— ', max(0, (int) $category->level - 1));
                     $options[] = HTMLHelper::_('select.option', $category->value, $indent . $category->text);
+                    $listed[]  = (int) $category->value;
                 }
             }
         } catch (\Exception $e) {
@@ -65,6 +79,10 @@ class CategoryduallistboxField extends DuallistboxField
                 Text::sprintf('COM_J2COMMERCE_ERROR_LOADING_CATEGORIES', Text::_('JERROR_AN_ERROR_HAS_OCCURRED')),
                 'error'
             );
+        }
+
+        foreach (array_diff($selected, $listed) as $id) {
+            $options[] = HTMLHelper::_('select.option', (string) $id, '#' . $id);
         }
 
         return $options;

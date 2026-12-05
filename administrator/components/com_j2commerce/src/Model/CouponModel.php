@@ -174,6 +174,11 @@ class CouponModel extends AdminModel
             }
         }
 
+        // A multiple list field preselects from an array, not from the stored comma-separated string.
+        if (\is_object($data) && \is_string($data->brand_ids ?? null)) {
+            $data->brand_ids = array_values(array_filter(explode(',', $data->brand_ids)));
+        }
+
         $this->preprocessData('com_j2commerce.coupon', $data);
 
         return $data;
