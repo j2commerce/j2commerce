@@ -144,7 +144,7 @@
 
         <field
             name="product_category"
-            type="CategoryDuallistbox"
+            type="Categoryduallistbox"
             label="COM_J2COMMERCE_COUPON_PRODUCT_CATEGORY"
             description="COM_J2COMMERCE_COUPON_PRODUCT_CATEGORY_DESCRIPTION"
             addfieldprefix ="J2Commerce\Component\J2commerce\Administrator\Field"

@@ -34,6 +34,11 @@ class ManufacturersField extends ListField
     {
         $options = parent::getOptions();
 
+        // Stored selections stay listed even when disabled or gone, so that saving the form cannot drop them.
+        $selected = \is_array($this->value) ? $this->value : explode(',', (string) $this->value);
+        $selected = array_values(array_unique(array_filter(array_map('intval', $selected), static fn (int $id): bool => $id > 0)));
+        $listed   = [];
+
         try {
             $db = Factory::getContainer()->get(DatabaseInterface::class);
 
@@ -44,9 +49,16 @@ class ManufacturersField extends ListField
                 ])
                 ->from($db->quoteName('#__j2commerce_manufacturers', 'm'))
                 ->join('INNER', $db->quoteName('#__j2commerce_addresses', 'a') . ' ON ' . $db->quoteName('m.address_id') . ' = ' . $db->quoteName('a.j2commerce_address_id'))
-                ->where($db->quoteName('m.enabled') . ' = 1')
                 ->order($db->quoteName('a.company') . ' ASC');
 
+            $visible = $db->quoteName('m.enabled') . ' = 1';
+
+            if ($selected) {
+                $visible = '(' . $visible . ' OR ' . $db->quoteName('m.j2commerce_manufacturer_id')
+                    . ' IN (' . implode(',', $query->bindArray($selected)) . '))';
+            }
+
+            $query->where($visible);
             $db->setQuery($query);
             $manufacturers = $db->loadObjectList();
 
@@ -57,6 +69,7 @@ class ManufacturersField extends ListField
                         $text = Text::_('COM_J2COMMERCE_MANUFACTURER_UNNAMED');
                     }
                     $options[] = HTMLHelper::_('select.option', $manufacturer->value, $text);
+                    $listed[]  = (int) $manufacturer->value;
                 }
             }
         } catch (\Exception $e) {
@@ -66,6 +79,10 @@ class ManufacturersField extends ListField
                 Text::sprintf('COM_J2COMMERCE_ERROR_LOADING_MANUFACTURERS', Text::_('JERROR_AN_ERROR_HAS_OCCURRED')),
                 'error'
             );
+        }
+
+        foreach (array_diff($selected, $listed) as $id) {
+            $options[] = HTMLHelper::_('select.option', (string) $id, '#' . $id);
         }
 
         return $options;

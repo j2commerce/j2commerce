@@ -95,6 +95,14 @@ class CouponController extends FormController
      */
     public function save($key = null, $urlVar = 'id')
     {
+        $data = $this->input->post->get('jform', [], 'array');
+
+        // A multi-select posts nothing once its last option is removed, which would leave the stored list in place.
+        if ($data) {
+            $data += ['product_category' => [], 'brand_ids' => [], 'user_group' => []];
+            $this->input->post->set('jform', $data);
+        }
+
         return parent::save($key, $urlVar);
     }
 
