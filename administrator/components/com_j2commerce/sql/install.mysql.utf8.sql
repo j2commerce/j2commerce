@@ -134,6 +134,7 @@ CREATE TABLE IF NOT EXISTS `#__j2commerce_coupons` (
   `products` varchar(255) NOT NULL,
   `min_subtotal` varchar(255) NOT NULL,
   `users` text NOT NULL,
+  `user_group` text DEFAULT NULL,
   `mycategory` text NOT NULL,
   `brand_ids` text NOT NULL,
   `access` int UNSIGNED NOT NULL DEFAULT '0',
