@@ -39,6 +39,7 @@ class JsonapiView extends J2CommerceJsonapiView
         'products',
         'min_subtotal',
         'brand_ids',
+        'user_group',
     ];
 
     protected $fieldsToRenderList = [
