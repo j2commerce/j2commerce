@@ -29,7 +29,7 @@
 					>
 						<field
 							name="existingProductPreview"
-							type="EcommerceProductPreview"
+							type="Ecommerceproductpreview"
 							label="PLG_SCHEMAORG_ECOMMERCE_PREVIEW_TITLE"
 							description=""
 							class="w-100"

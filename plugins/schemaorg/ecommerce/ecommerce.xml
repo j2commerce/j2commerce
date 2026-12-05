@@ -78,7 +78,7 @@
 				</field>
 				<field
 					name="j2commerce_currency"
-					type="J2CommerceCurrency"
+					type="J2commercecurrency"
 					label="PLG_SCHEMAORG_ECOMMERCE_FIELD_CURRENCY_LABEL"
 					description="PLG_SCHEMAORG_ECOMMERCE_FIELD_CURRENCY_DESC"
 					addfieldprefix="Joomla\Plugin\Schemaorg\Ecommerce\Field"
