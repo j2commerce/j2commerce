@@ -111,6 +111,26 @@ class OnboardingController extends BaseController
         }
     }
 
+    /** Reset the onboarding flags and reopen the wizard on the dashboard (Setup Guide button). */
+    public function rerun(): void
+    {
+        $this->checkToken();
+
+        $dashboard = 'index.php?option=com_j2commerce&view=dashboard';
+
+        if (!$this->app->getIdentity()->authorise('core.admin', 'com_j2commerce')
+            || (int) ConfigHelper::get('disable_setup_wizard', 0) === 1
+        ) {
+            $this->setRedirect($dashboard, Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'), 'error');
+
+            return;
+        }
+
+        OnboardingHelper::persistConfig(['onboarding_complete' => '0', 'onboarding_last_step' => '0']);
+        $this->app->getSession()->set('com_j2commerce.onboarding_rerun', true);
+        $this->setRedirect($dashboard);
+    }
+
     /**
      * Dismiss onboarding without completing it.
      */
