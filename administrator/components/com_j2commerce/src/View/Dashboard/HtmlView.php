@@ -541,12 +541,10 @@ JS);
         // Onboarding wizard — show on first visit or when re-run requested
         $onboardingComplete = (int) ConfigHelper::get('onboarding_complete', 0);
 
-        $rerunOnboarding = !$this->wizardDisabled && Factory::getApplication()->getInput()->getInt('rerun_onboarding', 0) === 1;
-
-        if ($rerunOnboarding) {
-            OnboardingHelper::persistConfig(['onboarding_complete' => '0', 'onboarding_last_step' => '0']);
-            $onboardingComplete = 0;
-        }
+        // onboarding.rerun (POST, token, core.admin) resets the flags and leaves this one-shot marker.
+        $session         = Factory::getApplication()->getSession();
+        $rerunOnboarding = !$this->wizardDisabled && (bool) $session->get('com_j2commerce.onboarding_rerun', false);
+        $session->remove('com_j2commerce.onboarding_rerun');
 
         // A store that already has products only sees the wizard when it is re-run from the Setup Guide.
         if (!$this->wizardDisabled && $onboardingComplete === 0 && ($rerunOnboarding || $this->productsCount === 0)) {

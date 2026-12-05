@@ -33,6 +33,7 @@ $user      = $this->getCurrentUser();
 $userId    = $user->id;
 $canEdit   = $user->authorise('core.edit', 'com_j2commerce');
 $canEditState = $user->authorise('core.edit.state', 'com_j2commerce');
+$canEditOrders = $canEdit && J2CommerceHelper::canAccess('j2commerce.editorders');
 $listOrder  = $this->escape($this->state->get('list.ordering'));
 $listDirn   = $this->escape($this->state->get('list.direction'));
 $dateFormat = ComponentHelper::getParams('com_j2commerce')->get('date_format', 'Y-m-d');
@@ -246,7 +247,7 @@ $dateFormat = ComponentHelper::getParams('com_j2commerce')->get('date_format', '
                                                title="<?php echo Text::sprintf('COM_J2COMMERCE_VIEW_ORDER_X', $this->escape($item->order_id)); ?>">
                                                 <span class="icon-eye" aria-hidden="true"></span>
                                             </a>
-                                            <?php if ($canEdit) : ?>
+                                            <?php if ($canEditOrders) : ?>
                                             <a href="<?php echo $orderEditUrl; ?>" class="btn btn-sm btn-link"
                                                aria-label="<?php echo Text::_('COM_J2COMMERCE_EDIT_ORDER'); ?>"
                                                title="<?php echo Text::_('COM_J2COMMERCE_EDIT_ORDER'); ?>">
