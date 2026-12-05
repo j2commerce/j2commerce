@@ -38,6 +38,7 @@ use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Event\AbstractEvent;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Factory\MVCFactoryInterface;
 use Joomla\CMS\Plugin\PluginHelper;
 use Joomla\Registry\Registry;
@@ -105,7 +106,8 @@ class Flexivariable implements ProductApiHandlerInterface
             $record->variants           = $variantModel->getItems();
             $record->variant_pagination = $variantModel->getPagination();
         } catch (\Exception $e) {
-            $app->enqueueMessage($e->getMessage(), 'error');
+            Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+            $app->enqueueMessage(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'), 'error');
             $record->variants = [];
         }
 
@@ -129,7 +131,8 @@ class Flexivariable implements ProductApiHandlerInterface
                 }
             }
         } catch (\Exception $e) {
-            $app->enqueueMessage($e->getMessage(), 'error');
+            Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+            $app->enqueueMessage(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'), 'error');
             $record->product_options = [];
         }
 
@@ -308,7 +311,11 @@ class Flexivariable implements ProductApiHandlerInterface
                         $db->setQuery($query);
                         $db->execute();
 
-                        // Also delete any associated product option values
+                        // Only this product's option rows are removed above, so only their values follow.
+                        if ($db->getAffectedRows() < 1) {
+                            continue;
+                        }
+
                         $query = $db->getQuery(true)
                             ->delete($db->quoteName('#__j2commerce_product_optionvalues'))
                             ->where($db->quoteName('productoption_id') . ' = :optionId')
@@ -317,8 +324,8 @@ class Flexivariable implements ProductApiHandlerInterface
                         $db->setQuery($query);
                         $db->execute();
                     } catch (\Exception $e) {
-                        // Log the error but continue processing
-                        Factory::getApplication()->enqueueMessage($e->getMessage(), 'warning');
+                        Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                        Factory::getApplication()->enqueueMessage(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'), 'warning');
                     }
                 }
             }
@@ -595,7 +602,8 @@ class Flexivariable implements ProductApiHandlerInterface
         } catch (\Exception $e) {
             // Only set error on model if model is available
             if ($model !== null && method_exists($model, 'setError')) {
-                $model->setError($e->getMessage());
+                Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                $model->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
             }
         }
 

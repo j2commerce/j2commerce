@@ -37,6 +37,7 @@ use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Event\AbstractEvent;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Factory\MVCFactoryInterface;
 use Joomla\Registry\Registry;
 
@@ -108,7 +109,8 @@ class Variable implements ProductApiHandlerInterface
             $record->variants           = $variantModel->getItems();
             $record->variant_pagination = $variantModel->getPagination();
         } catch (\Exception $e) {
-            $app->enqueueMessage($e->getMessage(), 'error');
+            Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+            $app->enqueueMessage(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'), 'error');
             $record->variants = [];
         }
 
@@ -118,7 +120,8 @@ class Variable implements ProductApiHandlerInterface
             $optionsModel            = $this->mvcFactory->createModel('ProductOptions', 'Administrator');
             $record->product_options = $optionsModel->getOptionsByProductId((int) $record->j2commerce_product_id);
         } catch (\Exception $e) {
-            $app->enqueueMessage($e->getMessage(), 'error');
+            Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+            $app->enqueueMessage(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'), 'error');
             $record->product_options = [];
         }
 
@@ -491,7 +494,8 @@ class Variable implements ProductApiHandlerInterface
             $product->variants = $variantModel->getItems();
         } catch (\Exception $e) {
             if ($model !== null && method_exists($model, 'setError')) {
-                $model->setError($e->getMessage());
+                Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                $model->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
             }
         }
 

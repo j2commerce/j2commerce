@@ -38,6 +38,7 @@ use J2Commerce\Component\J2commerce\Administrator\Table\VariantTable;
 use Joomla\CMS\Event\AbstractEvent;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Factory\MVCFactoryInterface;
 use Joomla\Registry\Registry;
 
@@ -109,7 +110,8 @@ class Downloadable implements ProductApiHandlerInterface
                 $variants         = $variantModel->getItems();
                 $record->variants = $variants[0] ?? new \stdClass();
             } catch (\Exception $e) {
-                $app->enqueueMessage($e->getMessage(), 'error');
+                Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                $app->enqueueMessage(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'), 'error');
                 $record->variants = $this->mvcFactory->createTable('Variant', 'Administrator');
             }
 
@@ -124,7 +126,8 @@ class Downloadable implements ProductApiHandlerInterface
 
                 $record->product_options = $optionsModel->getItems();
             } catch (\Exception $e) {
-                $app->enqueueMessage($e->getMessage(), 'error');
+                Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                $app->enqueueMessage(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'), 'error');
                 $record->product_options = [];
             }
 
@@ -575,7 +578,8 @@ class Downloadable implements ProductApiHandlerInterface
         } catch (\Exception $e) {
             // Only set error on model if model is available (may be null when called from ProductHelper)
             if ($model !== null && method_exists($model, 'setError')) {
-                $model->setError($e->getMessage());
+                Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                $model->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
             }
             $product->variants = $this->mvcFactory->createTable('Variant', 'Administrator');
         }
@@ -630,7 +634,8 @@ class Downloadable implements ProductApiHandlerInterface
 
                 $product->product_options = $optionsModel->getItems();
             } catch (\Exception $e) {
-                $model?->setError($e->getMessage());
+                Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+                $model?->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
             }
 
             try {
