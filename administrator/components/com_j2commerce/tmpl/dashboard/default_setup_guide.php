@@ -10,7 +10,9 @@
 
 defined('_JEXEC') or die;
 
+use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Router\Route;
 
 ?>
 <div class="offcanvas offcanvas-end sidebar-wrapper" tabindex="-1" id="j2commerce-setup-guide"
@@ -38,13 +40,16 @@ use Joomla\CMS\Language\Text;
                     <div class="setup-progress-fill rounded-1" style="width: 0%"></div>
                 </div>
             </div>
-            <?php if (!$this->wizardDisabled) : ?>
+            <?php if (!$this->wizardDisabled && $this->getCurrentUser()->authorise('core.admin', 'com_j2commerce')) : ?>
             <!-- Re-run onboarding link -->
             <div class="px-3 py-2 border-bottom">
-                <a href="index.php?option=com_j2commerce&view=dashboard&rerun_onboarding=1" class="btn btn-sm btn-outline-light w-100 shadow-none">
-                    <span class="fa-solid fa-wand-magic-sparkles me-1" aria-hidden="true"></span>
-                    <?php echo Text::_('COM_J2COMMERCE_SETUP_GUIDE_RUN_ONBOARDING'); ?>
-                </a>
+                <form action="<?php echo Route::_('index.php?option=com_j2commerce&task=onboarding.rerun'); ?>" method="post">
+                    <button type="submit" class="btn btn-sm btn-outline-light w-100">
+                        <span class="fa-solid fa-wand-magic-sparkles me-1" aria-hidden="true"></span>
+                        <?php echo Text::_('COM_J2COMMERCE_SETUP_GUIDE_RUN_ONBOARDING'); ?>
+                    </button>
+                    <?php echo HTMLHelper::_('form.token'); ?>
+                </form>
             </div>
             <?php endif; ?>
             <!-- Loading spinner (shown while fetching) -->

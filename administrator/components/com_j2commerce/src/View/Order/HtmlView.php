@@ -150,7 +150,18 @@ class HtmlView extends BaseHtmlView
             ['version' => '6.0.9']
         );
 
-        $layout = Factory::getApplication()->getInput()->getString('layout', 'view');
+        $layout       = Factory::getApplication()->getInput()->getString('layout', 'view');
+        $canEditOrder = J2CommerceHelper::canAccess('j2commerce.editorders')
+            && ContentHelper::getActions('com_j2commerce')->get($this->isNew ? 'core.create' : 'core.edit');
+
+        // The edit layout carries write controls, so it needs the order-edit task pair (core.create for a new order).
+        if ($layout === 'edit' && !$canEditOrder) {
+            if ($this->isNew) {
+                J2CommerceHelper::denyAccess();
+            }
+
+            $layout = 'view';
+        }
 
         if ($layout === 'edit') {
             $this->setLayout('edit');
@@ -231,7 +242,7 @@ class HtmlView extends BaseHtmlView
 
             // "Take Payment" hands off to the site pseudo-checkout via a short-lived
             // HMAC grant — gateways charge natively there, never inside this panel.
-            if (!$this->isNew && OrderPayGrantHelper::isPayable($this->item)) {
+            if ($canEditOrder && !$this->isNew && OrderPayGrantHelper::isPayable($this->item)) {
                 $this->takePaymentUrl = OrderPayGrantHelper::buildUrl((int) $this->item->j2commerce_order_id);
             }
 
