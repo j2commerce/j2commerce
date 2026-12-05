@@ -1892,7 +1892,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     { credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest' } }
                 );
                 if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                J2CommerceDom.adopt(addrBody, await resp.text());
+                J2CommerceDom.adopt(addrBody, await resp.text(), { strict: true });
                 bindAddrZones();
             } catch (err) {
                 getAddrModal()?.hide();

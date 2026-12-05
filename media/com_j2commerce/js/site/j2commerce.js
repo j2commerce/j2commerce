@@ -13,6 +13,19 @@
 const J2Commerce = {
     baseUrl: '',
 
+    /** Resolve a URL from the page or a response; only same-origin http(s) addresses come back, anything else null. */
+    sameOriginUrl(value) {
+        if (typeof value !== 'string' || value === '') return null;
+
+        try {
+            const url = new URL(value, document.baseURI);
+
+            return url.origin === window.location.origin && /^https?:$/.test(url.protocol) ? url.href : null;
+        } catch {
+            return null;
+        }
+    },
+
     /**
      * Initialize all J2Commerce functionality
      */
@@ -128,7 +141,7 @@ const J2Commerce = {
 
         this.dispatchEvent('addingToCart', { button, data });
 
-        const href = button.getAttribute('href') || 'index.php';
+        const href = this.sameOriginUrl(button.getAttribute('href')) || 'index.php';
 
         try {
             const response = await fetch(href, {
@@ -164,8 +177,12 @@ const J2Commerce = {
                 this.dispatchEvent('cart:updated', { type: 'add' });
             }
 
-            if (json.redirect) {
-                window.location.href = json.redirect;
+            const redirect = this.sameOriginUrl(json.redirect);
+
+            if (json.redirect && !redirect) console.warn('J2Commerce: cross-origin redirect ignored');
+
+            if (redirect) {
+                window.location.href = redirect;
                 return;
             }
 
@@ -206,7 +223,7 @@ const J2Commerce = {
         const formData = new FormData(form);
         formData.set('ajax', '1');
         formData.set('return_messages', '1');
-        const href = form.getAttribute('action') || 'index.php';
+        const href = this.sameOriginUrl(form.getAttribute('action')) || 'index.php';
 
         this.dispatchEvent('addingToCart', { form, data: formData });
 
@@ -289,8 +306,12 @@ const J2Commerce = {
                 this.dispatchEvent('cart:updated', { type: 'add' });
             }
 
-            if (json.redirect) {
-                window.location.href = json.redirect;
+            const redirect = this.sameOriginUrl(json.redirect);
+
+            if (json.redirect && !redirect) console.warn('J2Commerce: cross-origin redirect ignored');
+
+            if (redirect) {
+                window.location.href = redirect;
                 return;
             }
 

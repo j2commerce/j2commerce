@@ -23,11 +23,24 @@
 
     /** Server returns <option> markup; J2CommerceDom.parse strips any script before adoption. */
     function adoptOptions(select, html) {
-        select.replaceChildren(window.J2CommerceDom.parse(html));
+        select.replaceChildren(window.J2CommerceDom.parse(html, { strict: true }));
     }
 
     function fetchOptions(url) {
-        return fetch(url).then(response => {
+        let target;
+
+        try {
+            target = new URL(url, document.baseURI);
+        } catch {
+            return Promise.reject(new Error('Invalid request URL'));
+        }
+
+        // The base URL comes from a data attribute, so only this site's own address is requested.
+        if (target.origin !== window.location.origin) {
+            return Promise.reject(new Error('Cross-origin request refused'));
+        }
+
+        return fetch(target.href).then(response => {
             if (!response.ok) {
                 throw new Error(`Request failed with status ${response.status}`);
             }

@@ -29,6 +29,34 @@
         tr: ['table', 'tbody'],
     };
 
+    /**
+     * Strict mode also drops what can run without a <script>: frames, plugins, <base>, <meta>,
+     * <template>, the SVG elements that animate or reference other content, every on* handler,
+     * srcdoc, and javascript:/vbscript: URLs. SVG element names are matched case-sensitively.
+     */
+    const STRICT_BLOCKED = [
+        'iframe', 'frame', 'object', 'embed', 'base', 'meta', 'template',
+        'animate', 'set', 'animateTransform', 'animateMotion', 'use', 'foreignObject',
+    ].join(',');
+
+    // Browsers drop control characters and spaces inside a URL scheme, and SVG lists values with ; or ,.
+    function isScriptUrl(value) {
+        return value.split(/[;,]/).some(part => /^(javascript|vbscript):/i.test(part.replace(/[\u0000- ]/g, '')));
+    }
+
+    function sanitize(doc) {
+        doc.querySelectorAll(STRICT_BLOCKED).forEach(node => node.remove());
+        doc.querySelectorAll('*').forEach(node => {
+            [...node.attributes].forEach(attr => {
+                const name = attr.name.toLowerCase();
+
+                if (name.startsWith('on') || name === 'srcdoc' || isScriptUrl(attr.value)) {
+                    node.removeAttributeNode(attr);
+                }
+            });
+        });
+    }
+
     function contextFor(html) {
         const first = /^\s*<([a-zA-Z]+)/.exec(html);
 
@@ -45,8 +73,10 @@
      *
      * head nodes are carried over because this is a whole-document parse, so a leading <style>
      * or <link> lands in head where innerHTML's fragment parse would have kept it inline.
+     *
+     * Pass { strict: true } wherever the markup needs no inline behaviour (see sanitize()).
      */
-    function parse(html) {
+    function parse(html, options) {
         const context = contextFor(html || '');
         const source  = context
             ? context.map(tag => '<' + tag + '>').join('') + html
@@ -59,6 +89,10 @@
         doc.querySelectorAll('template').forEach(tpl => {
             tpl.content.querySelectorAll('script').forEach(script => script.remove());
         });
+
+        if (options && options.strict) {
+            sanitize(doc);
+        }
 
         const fragment = document.createDocumentFragment();
 
@@ -74,9 +108,9 @@
     }
 
     /** Replace a container's children with parsed HTML. Returns the container. */
-    function adopt(container, html) {
+    function adopt(container, html, options) {
         if (container) {
-            container.replaceChildren(parse(html));
+            container.replaceChildren(parse(html, options));
         }
 
         return container;
@@ -112,7 +146,20 @@
         const frame = event.target.querySelector ? event.target.querySelector('iframe[data-src]') : null;
 
         if (frame) {
-            frame.src = frame.dataset.src;
+            let src = null;
+
+            // The address arrives with ajax-built rows, so only this site's http(s) pages are framed.
+            try {
+                const url = new URL(frame.dataset.src, document.baseURI);
+                src = url.origin === window.location.origin && /^https?:$/.test(url.protocol) ? url.href : null;
+            } catch {
+                src = null;
+            }
+
+            if (src) {
+                frame.src = src;
+            }
+
             frame.removeAttribute('data-src');
         }
     });

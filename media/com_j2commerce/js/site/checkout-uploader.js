@@ -15,6 +15,19 @@ const J2CheckoutUploader = (() => {
 
     const instances = new Map();
 
+    /** Uploads only go to this site's own http(s) address; anything else resolves to null. */
+    const sameOriginUrl = (value) => {
+        if (typeof value !== 'string' || value === '') return null;
+
+        try {
+            const url = new URL(value, document.baseURI);
+
+            return url.origin === window.location.origin && /^https?:$/.test(url.protocol) ? url.href : null;
+        } catch {
+            return null;
+        }
+    };
+
     /**
      * Format file size to human-readable string.
      */
@@ -128,7 +141,9 @@ const J2CheckoutUploader = (() => {
         const maxFiles = parseInt(container.dataset.maxFiles, 10) || 5;
         const maxFileSize = parseInt(container.dataset.maxFileSize, 10) || 10485760;
         const allowedTypesStr = container.dataset.allowedTypes || '';
-        const uploadUrl = container.dataset.uploadUrl || '';
+        const uploadUrl = sameOriginUrl(container.dataset.uploadUrl);
+
+        if (!uploadUrl) return;
         const isRequired = container.dataset.required === '1';
 
         // Convert comma-separated extensions to Uppy-compatible format
