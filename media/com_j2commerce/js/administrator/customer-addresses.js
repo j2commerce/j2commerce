@@ -95,7 +95,7 @@
                 return resp.text();
             })
             .then(function (html) {
-                J2CommerceDom.adopt(modalBody, html);
+                J2CommerceDom.adopt(modalBody, html, { strict: true });
                 bindCountryZoneSync();
             })
             .catch(function (err) {

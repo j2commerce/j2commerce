@@ -237,7 +237,7 @@ class SetupGuide {
 
             if (!json.success) throw new Error(json.message || 'Error');
 
-            J2CommerceDom.adopt(this.detailView, json.data.html);
+            J2CommerceDom.adopt(this.detailView, json.data.html, { strict: true });
             this.initTimezoneClocks();
 
             requestAnimationFrame(() => {

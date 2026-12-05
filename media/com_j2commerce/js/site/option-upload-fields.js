@@ -70,8 +70,21 @@
         status.textContent = message || '';
     }
 
+    /** The upload carries the form token, so it only goes to this site's own http(s) address. */
+    function sameOriginUrl(value) {
+        if (typeof value !== 'string' || value === '') return null;
+
+        try {
+            const url = new URL(value, document.baseURI);
+
+            return url.origin === window.location.origin && /^https?:$/.test(url.protocol) ? url.href : null;
+        } catch {
+            return null;
+        }
+    }
+
     function uploadFile(file, root) {
-        const ajaxUrl = root.dataset.ajaxUrl;
+        const ajaxUrl = sameOriginUrl(root.dataset.ajaxUrl);
         const hidden  = document.getElementById(root.dataset.hiddenId);
         if (!ajaxUrl) return;
 

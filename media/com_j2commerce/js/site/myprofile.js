@@ -51,6 +51,19 @@ document.addEventListener('DOMContentLoaded', () => {
         statusEl.textContent = summary ? summary.textContent.trim() : '';
     }
 
+    /** Only same-origin http(s) addresses are fetched or followed; anything else resolves to null. */
+    function sameOriginUrl(value) {
+        if (typeof value !== 'string' || value === '') return null;
+
+        try {
+            const url = new URL(value, document.baseURI);
+
+            return url.origin === window.location.origin && /^https?:$/.test(url.protocol) ? url.href : null;
+        } catch {
+            return null;
+        }
+    }
+
     // Parse server-rendered HTML into an inert fragment (no innerHTML sink) for adoption.
     // createContextualFragment unmarks parsed scripts as "already started", so unlike the
     // innerHTML assignment this replaced they WOULD run on insertion. Drop them to keep
@@ -233,8 +246,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 const json = await res.json();
 
                 if (json.success) {
-                    if (json.redirect) {
-                        window.location.href = json.redirect;
+                    const redirect = sameOriginUrl(json.redirect);
+
+                    if (json.redirect && !redirect) console.warn('J2Commerce: cross-origin redirect ignored');
+
+                    if (redirect) {
+                        window.location.href = redirect;
                     } else {
                         J2CommerceDom.showMessages({ message: [json.message] });
                         const idField = form.querySelector('[name="address_id"]');
@@ -336,10 +353,11 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('click', async e => {
         const btn = e.target.closest('.j2commerce-order-print');
         if (!btn) return;
-        e.preventDefault();
 
-        const url = btn.dataset.url || btn.getAttribute('href');
+        // An address this page will not fetch is left to the browser as a plain link.
+        const url = sameOriginUrl(btn.dataset.url || btn.getAttribute('href'));
         if (!url || !orderModal || !orderModalBody) return;
+        e.preventDefault();
 
         // Show modal with spinner
         orderModalBody.replaceChildren(parseFragment(frameworkHtml('spinner', Joomla.Text._('COM_J2COMMERCE_LOADING'))));
@@ -365,10 +383,10 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('click', async e => {
         const btn = e.target.closest('.j2commerce-packingslip-print');
         if (!btn) return;
-        e.preventDefault();
 
-        const url = btn.dataset.url || btn.getAttribute('href');
+        const url = sameOriginUrl(btn.dataset.url || btn.getAttribute('href'));
         if (!url || !orderModal || !orderModalBody) return;
+        e.preventDefault();
 
         orderModalBody.replaceChildren(parseFragment(frameworkHtml('spinner', Joomla.Text._('COM_J2COMMERCE_LOADING'))));
         orderModal.show();

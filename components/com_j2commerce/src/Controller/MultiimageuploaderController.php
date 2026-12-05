@@ -13,7 +13,9 @@ declare(strict_types=1);
 namespace J2Commerce\Component\J2commerce\Site\Controller;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\ConfigHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\DownloadHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ImageProcessorHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\UploadHelper;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
@@ -112,10 +114,16 @@ class MultiimageuploaderController extends BaseController
 
         $input    = $this->app->getInput();
         $file     = $input->files->get('file', [], 'array');
-        $fileMode = (int) $input->getInt('fileMode', 0);
+        $fileMode = $input->getInt('fileMode', 0) === 1 ? 1 : 0;
 
         if (empty($file['name'])) {
             $this->sendJson(false, 'No file uploaded');
+            return;
+        }
+
+        // File mode serves the product downloadable-files tab only, so it carries that surface's action.
+        if ($fileMode === 1 && !J2CommerceHelper::canAccess('j2commerce.editproducts')) {
+            $this->sendJson(false, 'Not authorized');
             return;
         }
 
@@ -136,6 +144,18 @@ class MultiimageuploaderController extends BaseController
         $directory       = $this->sanitizePath($input->getString('path', 'images'));
         $uploadPath      = JPATH_ROOT . '/' . $directory;
 
+        // Confine the nearest existing ancestor before creating anything, then the created folder itself.
+        $existing = $uploadPath;
+
+        while (!is_dir($existing) && \dirname($existing) !== $existing) {
+            $existing = \dirname($existing);
+        }
+
+        if (!$this->isPathWithinRoot($existing)) {
+            $this->sendJson(false, 'Access denied');
+            return;
+        }
+
         if (!is_dir($uploadPath)) {
             Folder::create($uploadPath);
         }
@@ -147,7 +167,8 @@ class MultiimageuploaderController extends BaseController
 
         $extension = strtolower(File::getExt($file['name']));
         $safeName  = File::makeSafe($file['name']);
-        $baseName  = File::stripExt($safeName);
+        // No dot may survive in the stored name: a web server types a file by every recognised segment, not only the last.
+        $baseName  = str_replace('.', '_', File::stripExt($safeName));
         $fileName  = $baseName . '_' . UploadHelper::randomToken() . '.' . $extension;
         $filePath  = $uploadPath . '/' . $fileName;
 
@@ -188,6 +209,11 @@ class MultiimageuploaderController extends BaseController
         $relativePath = $directory . '/' . $fileName;
         $siteRoot     = Uri::root();
 
+        // A downloadable file gets the same direct-access deny a product save writes, from the moment it lands.
+        if ($fileMode === 1) {
+            DownloadHelper::protectStoredFiles([$relativePath]);
+        }
+
         $result = [
             'name'      => $fileName,
             'path'      => $relativePath,
@@ -217,6 +243,13 @@ class MultiimageuploaderController extends BaseController
         $input     = $this->app->getInput();
         $directory = $this->sanitizePath($input->getString('path', 'images'));
         $fullPath  = JPATH_ROOT . '/' . $directory;
+        $fileMode  = $input->getInt('fileMode', 0) === 1 ? 1 : 0;
+
+        // File mode lists the product downloadable files, so it carries the same action as upload().
+        if ($fileMode === 1 && !J2CommerceHelper::canAccess('j2commerce.editproducts')) {
+            $this->sendJson(false, 'Not authorized');
+            return;
+        }
 
         if (!is_dir($fullPath)) {
             $this->sendJson(true, '', ['folders' => [], 'files' => [], 'current_path' => $directory]);
@@ -234,7 +267,6 @@ class MultiimageuploaderController extends BaseController
         }
 
         $imageExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg'];
-        $fileMode  = $input->getInt('fileMode', 0);
         $files     = [];
 
         foreach (Folder::files($fullPath) as $fileName) {
@@ -668,19 +700,71 @@ class MultiimageuploaderController extends BaseController
             return 'Upload failed';
         }
 
+        $mime = '';
+
         if (\function_exists('finfo_open')) {
             $finfo = @finfo_open(FILEINFO_MIME_TYPE);
             if ($finfo !== false) {
-                $mime = (string) @finfo_file($finfo, $tmpName);
+                $mime = strtolower((string) @finfo_file($finfo, $tmpName));
                 @finfo_close($finfo);
-
-                if ($mime !== '' && \in_array(strtolower($mime), self::DANGEROUS_MIME_TYPES, true)) {
-                    return \sprintf("File content type '%s' is not allowed", $mime);
-                }
             }
         }
 
+        if ($mime !== '' && \in_array($mime, self::DANGEROUS_MIME_TYPES, true)) {
+            return \sprintf("File content type '%s' is not allowed", $mime);
+        }
+
+        // File mode turns off the PHP-tag content scans and stores into a web-served folder, so a
+        // file a browser could render as a page (HTML, SVG, any XML) is refused here instead.
+        if ($fileMode === 1 && $this->startsWithMarkup($tmpName)) {
+            return 'Markup files (HTML, SVG or XML such as .xmp and .dae) cannot be uploaded directly; upload them inside a .zip archive';
+        }
+
         return null;
+    }
+
+    /**
+     * Browsers render a file as HTML or XML only when its first non-blank character is '<': an XML
+     * document always opens with one. Skipping a byte-order mark, then whitespace and NUL bytes to
+     * the first other byte however far in, covers UTF-16/32 with or without a BOM.
+     */
+    private function startsWithMarkup(string $tmpName): bool
+    {
+        $handle = @fopen($tmpName, 'rb');
+
+        if ($handle === false) {
+            return true;
+        }
+
+        try {
+            $chunk = fread($handle, 8192);
+
+            if (!\is_string($chunk)) {
+                return true;
+            }
+
+            $chunk = preg_replace('/^(?:\x00\x00\xFE\xFF|\xFF\xFE\x00\x00|\xEF\xBB\xBF|\xFE\xFF|\xFF\xFE)/', '', $chunk) ?? $chunk;
+
+            while (true) {
+                $rest = ltrim($chunk, " \t\n\r\f\v\0");
+
+                if ($rest !== '') {
+                    return $rest[0] === '<';
+                }
+
+                if (feof($handle)) {
+                    return false;
+                }
+
+                $chunk = fread($handle, 8192);
+
+                if (!\is_string($chunk)) {
+                    return true;
+                }
+            }
+        } finally {
+            fclose($handle);
+        }
     }
 
     /** Generate thumb and tiny WebP versions for a source image. */
@@ -847,9 +931,14 @@ class MultiimageuploaderController extends BaseController
         return str_starts_with($normalizedPath, $normalizedRoot);
     }
 
+    /** JSON exit for the AJAX tasks. close() is exit(), so the headers flush first. */
     private function sendJson(bool $success, string $message = '', mixed $data = null): void
     {
-        $this->app->getDocument()->setMimeEncoding('application/json');
+        $this->app->setHeader('Content-Type', 'application/json; charset=utf-8');
+        $this->app->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        $this->app->setHeader('X-Content-Type-Options', 'nosniff', true);
+        $this->app->sendHeaders();
+
         echo json_encode([
             'success' => $success,
             'message' => $message,

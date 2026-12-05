@@ -615,7 +615,7 @@ class J2CommerceFilters {
 
         if (data.pagination) {
             const paginationDiv = document.createElement('div');
-            paginationDiv.append(J2CommerceDom.parse(data.pagination));
+            paginationDiv.append(J2CommerceDom.parse(data.pagination, { strict: true }));
             const paginationTarget = paginationParent && paginationParent.isConnected
                 ? paginationParent
                 : contentArea;

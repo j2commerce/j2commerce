@@ -112,14 +112,14 @@
                     // Find and replace the totals container
                     const totalsContainer = document.querySelector('.cart-totals-block');
                     if (totalsContainer) {
-                        totalsContainer.replaceWith(J2CommerceDom.parse(data.html));
+                        totalsContainer.replaceWith(J2CommerceDom.parse(data.html, { strict: true }));
                     }
 
                     // Also update shipping methods display
                     if (data.shipping_html !== undefined) {
                         const shippingWrapper = document.getElementById('j2commerce-cart-shipping-wrapper');
                         if (shippingWrapper) {
-                            shippingWrapper.replaceChildren(J2CommerceDom.parse(data.shipping_html));
+                            shippingWrapper.replaceChildren(J2CommerceDom.parse(data.shipping_html, { strict: true }));
                         }
                     }
                 }
