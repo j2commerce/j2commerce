@@ -31,11 +31,17 @@ $captchaHtml   = $this->loginCaptchaHtml;
 ?>
 
 <div class="j2commerce j2commerce-myprofile-login">
+    <?php if ($params->get('show_page_heading')) : ?>
+    <div class="page-header">
+        <h1><?php echo $this->escape($params->get('page_heading')); ?></h1>
+    </div>
+    <?php endif; ?>
+
     <div class="row g-4">
         <?php if ($params->get('show_login_form', 1)): ?>
         <div class="col-lg-6">
             <div class="card">
-                <div class="card-header"><h4 class="mb-0"><?php echo Text::_('JLOGIN'); ?></h4></div>
+                <div class="card-header"><h2 class="h4 mb-0"><?php echo Text::_('JLOGIN'); ?></h2></div>
                 <div class="card-body">
                     <form action="<?php echo Route::_('index.php'); ?>" method="post" id="j2commerceLoginForm">
                         <div class="mb-3">
@@ -85,7 +91,7 @@ $captchaHtml   = $this->loginCaptchaHtml;
 
         <div class="col-lg-6">
             <div class="card">
-                <div class="card-header"><h4 class="mb-0"><?php echo Text::_('COM_J2COMMERCE_ORDER_GUEST_VIEW'); ?></h4></div>
+                <div class="card-header"><h2 class="h4 mb-0"><?php echo Text::_('COM_J2COMMERCE_ORDER_GUEST_VIEW'); ?></h2></div>
                 <div class="card-body">
                     <p class="text-body-secondary"><?php echo Text::_('COM_J2COMMERCE_ORDER_GUEST_VIEW_DESC'); ?></p>
                     <form action="<?php echo Route::_('index.php?option=com_j2commerce&task=myprofile.guestEntry'); ?>" method="post" id="j2commerceGuestForm">
