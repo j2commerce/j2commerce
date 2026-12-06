@@ -1807,7 +1807,7 @@ class EmailHelper
     /**
      * Build the full order totals block (subtotal, shipping, surcharge, fees, discount,
      * tax, plugin extra rows, grand total) as a single well-formed table, matching
-     * checkout's labels, currency formatting, and tax-inclusive/exclusive relabeling.
+     * checkout's labels and currency formatting; tax rows are always labelled as added on.
      * Zero/absent rows are suppressed the same way the scalar tags are.
      *
      * @param   list<array{label: string, value: string}>  $extraRows  From getOrderSummaryExtraRows().
@@ -1876,8 +1876,10 @@ class EmailHelper
 
                 $percent = (float) $tax->ordertax_percent;
                 $title   = self::translateKey($tax->ordertax_title, $language);
-                $label   = $percent > 0
-                    ? \sprintf($language->_($isIncludingTax ? 'COM_J2COMMERCE_CART_TAX_INCLUDED_TITLE' : 'COM_J2COMMERCE_CART_TAX_EXCLUDED_TITLE'), $title, $percent . '%')
+                // The Subtotal row never includes the tax listed here (a tax-inclusive order has
+                // it taken out), so this row is added on and must not read "included".
+                $label = $percent > 0
+                    ? \sprintf($language->_('COM_J2COMMERCE_CART_TAX_EXCLUDED_TITLE'), $title, $percent . '%')
                     : $title;
                 $taxLines[] = [$label, $amount];
             }
