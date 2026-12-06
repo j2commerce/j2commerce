@@ -121,10 +121,12 @@ class OrderHelper
     }
 
     /**
-     * The summary rows for a saved order, in the same order and under the same labels the live
-     * cart shows through CartOrder::get_formatted_order_totals() — including the same answer to
+     * The summary rows for a saved order, in the order the live cart shows them through
+     * CartOrder::get_formatted_order_totals() — including the same answer to
      * `combine_tax_calculations`, so a shopper quoted a split tax at checkout is not shown a
-     * combined one on the confirmation page.
+     * combined one on the confirmation page. Unlike the cart, these rows ignore
+     * `checkout_price_display_options`: the subtotal and discounts are the stored figures, with
+     * the tax added as its own rows.
      *
      * Amounts are returned as floats rather than formatted strings because a saved order carries
      * its own currency and exchange rate, which need not be the ones in force now.
@@ -143,10 +145,9 @@ class OrderHelper
         $fees      = $parts['fees'] ?? [];
         $discounts = $parts['discounts'] ?? [];
 
-        $params       = J2CommerceHelper::config();
-        $combineTax   = (int) $params->get('combine_tax_calculations', 1);
-        $priceDisplay = (int) $params->get('checkout_price_display_options', 0);
-        $scale        = CurrencyHelper::getDecimalPlace((string) ($order->currency_code ?? ''));
+        $params     = J2CommerceHelper::config();
+        $combineTax = (int) $params->get('combine_tax_calculations', 1);
+        $scale      = CurrencyHelper::getDecimalPlace((string) ($order->currency_code ?? ''));
 
         $itemTax     = (float) ($order->order_tax ?? 0);
         $shippingTax = (float) ($order->order_shipping_tax ?? 0);
@@ -172,7 +173,7 @@ class OrderHelper
         ];
 
         $feeTax = (float) array_sum(array_map(static fn ($fee): float => (float) ($fee->tax ?? 0), $fees));
-        $tax    = self::buildTaxRows($taxes, $itemTax, $shippingTax, $feeTax, $combineTax, $priceDisplay, $scale);
+        $tax    = self::buildTaxRows($taxes, $itemTax, $shippingTax, $feeTax, $combineTax, $scale);
 
         if ($isShippable || (float) ($order->order_shipping ?? 0) > 0 || !empty($printable)) {
             $shippingName = static fn (object $shipping): string => J2htmlHelper::translateKey(stripslashes((string) $shipping->ordershipping_name));
@@ -385,7 +386,6 @@ class OrderHelper
         float $shippingTax,
         float $feeTax,
         int $combineTax,
-        int $priceDisplay,
         int $scale
     ): array {
         $rows       = [];
@@ -402,13 +402,13 @@ class OrderHelper
             $title   = $tax->ordertax_title ?: Text::_('COM_J2COMMERCE_CART_TAX');
             $percent = (float) ($tax->ordertax_percent ?? 0);
 
+            // The Subtotal row never includes the tax listed here (a tax-inclusive order has it
+            // taken out), so this row is added on and must not read "included".
             $rows[] = [
                 'type'  => 'tax',
                 'label' => $percent > 0
                     ? Text::sprintf(
-                        $priceDisplay
-                            ? 'COM_J2COMMERCE_CART_TAX_INCLUDED_TITLE'
-                            : 'COM_J2COMMERCE_CART_TAX_EXCLUDED_TITLE',
+                        'COM_J2COMMERCE_CART_TAX_EXCLUDED_TITLE',
                         J2htmlHelper::translateKey($title),
                         $percent . '%'
                     )

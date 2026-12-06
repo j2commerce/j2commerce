@@ -3103,6 +3103,68 @@ class CartOrder
     }
 
     /**
+     * What each discount row prints, keyed as $discounts is.
+     *
+     * With prices stored net but displayed with tax, the subtotal row is gross, so the tax the
+     * discounts took off is printed with them. A voucher takes none off. Several other discounts
+     * share that tax (and any cent of rounding) by amount, whichever lines each one reduced.
+     * Display only: the discount figures on the order, and those passed to the discount row
+     * events, stay net.
+     *
+     * @param   array<int, object>  $discounts     Rows from getOrderDiscounts().
+     * @param   int                 $priceDisplay  0 = excluding tax, 1 = including tax.
+     *
+     * @return  array<int, float>
+     *
+     * @since   6.7.0
+     */
+    private function getDisplayDiscountAmounts(array $discounts, int $priceDisplay): array
+    {
+        $amounts = array_map(static fn (object $discount): float => (float) ($discount->discount_amount ?? 0), $discounts);
+
+        if (!$priceDisplay || (int) J2CommerceHelper::config()->get('config_including_tax', 0)) {
+            return $amounts;
+        }
+
+        $reducing = array_filter(
+            $amounts,
+            static fn (float $amount, int $index): bool => $amount > 0 && ($discounts[$index]->discount_type ?? '') !== 'voucher',
+            \ARRAY_FILTER_USE_BOTH
+        );
+
+        if (empty($reducing)) {
+            return $amounts;
+        }
+
+        // A voucher covering the whole order was capped at what was owed before the other
+        // discounts' tax came off, so adding that tax here would print rows below a zero Total.
+        if ($this->order_total <= 0.0 && \in_array('voucher', array_column($discounts, 'discount_type'), true)) {
+            return $amounts;
+        }
+
+        $scale           = CurrencyHelper::getDecimalPlace(ConfigHelper::getDefaultCurrency());
+        $undiscountedTax = 0.0;
+
+        // orderitem_tax_parts keeps each line's tax as it was before coupons and cart discounts.
+        foreach ($this->items as $item) {
+            $undiscountedTax += array_sum($item->orderitem_tax_parts ?? []);
+        }
+
+        $taxRemoved = max(0.0, round(round($undiscountedTax, $scale) - $this->order_tax, $scale));
+        $base       = array_sum($reducing);
+        $unassigned = $taxRemoved;
+        $lastIndex  = array_key_last($reducing);
+
+        foreach ($reducing as $index => $amount) {
+            $share = $index === $lastIndex ? $unassigned : min($unassigned, round($taxRemoved * $amount / $base, $scale));
+            $unassigned -= $share;
+            $amounts[$index] += $share;
+        }
+
+        return $amounts;
+    }
+
+    /**
      * Get formatted order totals for display.
      *
      * Returns an array of totals with label and formatted value for display
@@ -3189,10 +3251,11 @@ class CartOrder
         }
 
         // Coupons/Discounts - with remove links
-        $discounts = $this->getOrderDiscounts();
+        $discounts       = $this->getOrderDiscounts();
+        $discountAmounts = $this->getDisplayDiscountAmounts($discounts, $checkoutPriceDisplay);
         if (!empty($discounts)) {
-            foreach ($discounts as $discount) {
-                $discountAmount = (float) ($discount->discount_amount ?? 0);
+            foreach ($discounts as $index => $discount) {
+                $discountAmount = $discountAmounts[$index];
                 if ($discountAmount > 0) {
                     $link          = '';
                     $discountType  = $discount->discount_type ?? '';
