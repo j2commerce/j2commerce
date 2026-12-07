@@ -123,7 +123,7 @@ class ModalMultiselectField extends FormField
      */
     public function setup(\SimpleXMLElement $element, $value, $group = null)
     {
-        $result = parent::setup($element, $value, $group);
+        $result = parent::setup($element, static::normaliseIds($value), $group);
 
         if (!$result) {
             return $result;
@@ -145,6 +145,23 @@ class ModalMultiselectField extends FormField
         Factory::getApplication()->getLanguage()->load('lib_j2commerce', JPATH_SITE);
 
         return $result;
+    }
+
+    /** @return int[] */
+    protected static function normaliseIds(mixed $value): array
+    {
+        if (\is_string($value) && str_starts_with(ltrim($value), '[')) {
+            $value = json_decode($value, true) ?? [];
+        }
+
+        $values = match (true) {
+            \is_array($value)  => array_filter($value, static fn ($v): bool => \is_int($v) || \is_string($v)),
+            \is_string($value) => explode(',', $value),
+            \is_int($value)    => [$value],
+            default            => [],
+        };
+
+        return array_values(array_filter(array_map('intval', $values), static fn (int $id): bool => $id > 0));
     }
 
     /**

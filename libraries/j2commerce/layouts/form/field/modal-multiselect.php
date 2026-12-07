@@ -7,7 +7,7 @@
  * @license     GNU General Public License version 2 or later; see LICENSE.txt
  */
 
-defined('_JEXEC') or die;
+\defined('_JEXEC') or die;
 
 use Joomla\CMS\Factory;
 
@@ -61,8 +61,8 @@ if (!$readonly && !$disabled) {
     );
 }
 ?>
-<div data-item-multi-field="<?php echo $id; ?>" class="js-modal-content-multiselect-field <?php echo $class; ?>" <?php echo $dataAttribute; ?>>
-	<input type="hidden" value="<?php echo is_array($value) ? implode(',', $value) : ''; ?>" id="<?php echo $id; ?>_main" name="<?php echo $name; ?>" />
+<div data-item-multi-field="<?php echo htmlspecialchars((string) $id, ENT_QUOTES, 'UTF-8'); ?>" class="js-modal-content-multiselect-field <?php echo htmlspecialchars((string) $class, ENT_QUOTES, 'UTF-8'); ?>" <?php echo $dataAttribute; ?>>
+	<input type="hidden" value="<?php echo \is_array($value) ? htmlspecialchars(implode(',', array_filter(array_map('intval', array_filter($value, 'is_scalar')))), ENT_QUOTES, 'UTF-8') : ''; ?>" id="<?php echo htmlspecialchars((string) $id, ENT_QUOTES, 'UTF-8'); ?>_main" name="<?php echo htmlspecialchars((string) $name, ENT_QUOTES, 'UTF-8'); ?>" />
     <?php if (!$readonly && !$disabled) :
         echo $this->sublayout('buttons', $displayData);
         // The "extra-buttons" layout allows to add extra control buttons to the field, example "propagate association" by com_content
