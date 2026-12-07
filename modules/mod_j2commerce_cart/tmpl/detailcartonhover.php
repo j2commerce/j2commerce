@@ -15,11 +15,10 @@ defined('_JEXEC') or die;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CurrencyHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ImageHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
-use J2Commerce\Component\J2commerce\Site\Helper\RouteHelper;
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Layout\LayoutHelper;
-use Joomla\CMS\Router\Route;
+use Joomla\CMS\Uri\Uri;
 use Joomla\Registry\Registry;
 
 $moduleId       = (int) $module->id;
@@ -60,6 +59,10 @@ $checkoutPriceDisplay = (int) J2CommerceHelper::config()->get('checkout_price_di
 <?php if (!$isAjax) : ?>
 <div class="j2commerce-cart-module j2commerce-cart-module-<?php echo $moduleId; ?> <?php echo $moduleClassSfx; ?>">
 <?php endif; ?>
+
+<?php // Bare form.token shape: core's page cache rewrites this to the current visitor's
+      // token on every cached-page replay. Re-rendered on every AJAX refresh too.?>
+<?php echo HTMLHelper::_('form.token'); ?>
 
 <?php if (!$hide) : ?>
 
@@ -132,7 +135,7 @@ $checkoutPriceDisplay = (int) J2CommerceHelper::config()->get('checkout_price_di
                     $unitQty      = max(1, (int) ($item->orderitem_quantity ?? 1));
                     $discountInfo = ($order ?? null) && method_exists($order, 'get_lineitem_discount_info') ? $order->get_lineitem_discount_info($item, $checkoutPriceDisplay) : null;
                 ?>
-                <li class="list-group-item">
+                <li class="list-group-item j2c-minicart__item j2commerce-cart-hover-item">
                     <div class="d-flex align-items-start gap-2">
                         <?php if (!empty($thumbImage)) : ?>
                             <div class="j2commerce-cart-thumb flex-shrink-0" style="width:60px;">
@@ -148,12 +151,12 @@ $checkoutPriceDisplay = (int) J2CommerceHelper::config()->get('checkout_price_di
                                     <?php echo htmlspecialchars($item->orderitem_name ?? '', ENT_QUOTES, 'UTF-8'); ?>
                                 </p>
                                 <?php if ($showRemove) : ?>
-                                    <a class="text-danger ms-2"
-                                       title="<?php echo Text::_('JACTION_DELETE'); ?>"
-                                       aria-label="<?php echo htmlspecialchars(Text::sprintf('MOD_J2COMMERCE_CART_REMOVE_ITEM', $item->orderitem_name ?? ''), ENT_QUOTES, 'UTF-8'); ?>"
-                                       href="<?php echo htmlspecialchars(Route::_(RouteHelper::getRemoveFromCartRoute((int) ($item->cart_item_id ?? $item->cartitem_id ?? 0))), ENT_QUOTES, 'UTF-8'); ?>">
-                                        <span class="bi bi-x-circle" aria-hidden="true"></span>
-                                    </a>
+                                    <button type="button"
+                                            class="btn btn-link text-danger ms-2 p-1 lh-1 flex-shrink-0 j2c-minicart__remove j2commerce-cart-hover-remove"
+                                            data-cartitem-id="<?php echo (int) ($item->cartitem_id ?? $item->j2commerce_cartitem_id ?? $item->cart_item_id ?? 0); ?>"
+                                            aria-label="<?php echo htmlspecialchars(Text::sprintf('MOD_J2COMMERCE_CART_REMOVE_ITEM', $item->orderitem_name ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+                                        <span class="icon-times icon-fw" aria-hidden="true"></span>
+                                    </button>
                                 <?php endif; ?>
                             </div>
 
@@ -228,6 +231,13 @@ $checkoutPriceDisplay = (int) J2CommerceHelper::config()->get('checkout_price_di
 <?php endif; ?>
 
 <?php if (!$isAjax) : ?>
+<?php
+$wa = \Joomla\CMS\Factory::getApplication()->getDocument()->getWebAssetManager();
+$wa->useScript('messages');
+Text::script('JCLOSE');
+Text::script('ERROR');
+Text::script('COM_J2COMMERCE_CART_DELETE_ERROR');
+?>
 <style>
 .j2commerce-minicart-button {
     display: inline-block;
@@ -347,6 +357,62 @@ $checkoutPriceDisplay = (int) J2CommerceHelper::config()->get('checkout_price_di
     };
     document.addEventListener('pointerover', hover(true));
     document.addEventListener('pointerout', hover(false));
+
+    const removeUrl = <?php echo json_encode(rtrim(Uri::base(true), '/') . '/index.php', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+
+    // A hidden Joomla form-token input reproduces exactly the shape core's page cache
+    // rewrites to the current visitor's token on every cached-page replay.
+    const readFormToken = () =>
+        (Array.from(document.querySelectorAll('input[type="hidden"][value="1"]'))
+            .find((el) => /^[0-9a-f]{32}$/.test(el.name)) || {}).name || '';
+
+    const showMessage = (type, text) => {
+        if (text && typeof Joomla !== 'undefined' && Joomla.renderMessages) {
+            Joomla.renderMessages({ [type]: [text] });
+        }
+    };
+
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('.j2commerce-cart-hover-remove');
+        if (!btn || !btn.dataset.cartitemId) {
+            return;
+        }
+
+        e.preventDefault();
+        if (btn.getAttribute('aria-disabled') === 'true') {
+            return;
+        }
+        btn.setAttribute('aria-disabled', 'true');
+
+        const fail = (text) => {
+            btn.removeAttribute('aria-disabled');
+            btn.focus();
+            showMessage('error', text || Joomla.Text._('COM_J2COMMERCE_CART_DELETE_ERROR'));
+        };
+
+        const formData = new FormData();
+        formData.append('option', 'com_j2commerce');
+        formData.append('task', 'carts.removeAjax');
+        formData.append('cartitem_id', btn.dataset.cartitemId);
+        formData.append(readFormToken(), '1');
+
+        fetch(removeUrl, { method: 'POST', body: formData, headers: { 'Cache-Control': 'no-cache' } })
+            .then((response) => {
+                if (!response.ok) {
+                    throw new Error(response.statusText);
+                }
+                return response.json();
+            })
+            .then((data) => {
+                if (data.success) {
+                    showMessage('message', data.message);
+                    document.dispatchEvent(new CustomEvent('j2commerce:cart:updated'));
+                    return;
+                }
+                fail(data.message);
+            })
+            .catch(() => fail(''));
+    });
 })();
 </script>
 <?php endif; ?>

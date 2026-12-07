@@ -521,9 +521,9 @@ class CartsController extends BaseController
      */
     public function remove(): void
     {
+        $this->checkToken();
         UtilitiesHelper::clearCache();
         UtilitiesHelper::sendNoCacheHeaders();
-        $this->checkToken();
 
         $model = $this->getCartModel();
 
@@ -546,7 +546,6 @@ class CartsController extends BaseController
      */
     public function removeAjax(): void
     {
-        UtilitiesHelper::clearCache();
         UtilitiesHelper::sendNoCacheHeaders();
         $this->startAjaxBuffer();
 
@@ -557,6 +556,8 @@ class CartsController extends BaseController
             $json['message'] = Text::_('JINVALID_TOKEN');
             $this->sendJsonResponse($json);
         }
+
+        UtilitiesHelper::clearCache();
 
         $model      = $this->getCartModel();
         $cartitemId = $this->input->getInt('cartitem_id', 0);
