@@ -164,32 +164,82 @@ final class J2commerce extends Adapter implements SubscriberInterface
      */
     protected function categoryStateChange($pks, $value): void
     {
-        $db = $this->getDatabase();
-
         foreach ($pks as $pk) {
-            $pk = (int) $pk;
-
-            $query = $db->getQuery(true)
-                ->select($db->quoteName(['a.id', 'a.state', 'p.j2commerce_product_id', 'p.enabled']))
-                ->from($db->quoteName('#__content', 'a'))
-                ->join(
-                    'INNER',
-                    $db->quoteName('#__j2commerce_products', 'p') . ' ON ' .
-                    $db->quoteName('p.product_source') . ' = ' . $db->quote('com_content') .
-                    ' AND ' . $db->quoteName('p.product_source_id') . ' = ' . $db->quoteName('a.id')
-                )
-                ->where($db->quoteName('a.catid') . ' = :pk')
-                ->bind(':pk', $pk, ParameterType::INTEGER);
-
-            // A category state change moves only the link state, as in core; a disabled product keeps no entry.
-            foreach ($db->setQuery($query)->loadObjectList() as $row) {
-                if ((int) $row->enabled === 1) {
+            // A category state change moves only the link state, as in core; a disabled or hidden product keeps no entry.
+            foreach ($this->getCategoryProducts((int) $pk) as $row) {
+                if ((int) $row->enabled === 1 && (int) $row->visibility === 1) {
                     $this->change((int) $row->id, 'state', $this->translateState((int) $row->state, (int) $value), (int) $row->j2commerce_product_id);
                 } else {
                     $this->remove((int) $row->id, true, (int) $row->j2commerce_product_id);
                 }
             }
         }
+    }
+
+    /** Moves only the link access, as core does; a product reindexes only when the new level first makes it indexable. */
+    protected function categoryAccessChange($row)
+    {
+        $removed = false;
+
+        foreach ($this->getCategoryProducts((int) $row->id) as $product) {
+            if ((int) $product->enabled !== 1 || (int) $product->visibility !== 1) {
+                continue;
+            }
+
+            $articleId = (int) $product->id;
+            $productId = (int) $product->j2commerce_product_id;
+            $access    = $this->resolveAccess((int) $product->access, (int) $row->access);
+
+            if ($access === null) {
+                $this->remove($articleId, false, $productId);
+                $removed = true;
+            } elseif ($this->getLinks($articleId, $productId) === []) {
+                $this->reindex($articleId, $productId);
+            } else {
+                $this->change($articleId, 'access', $access, $productId);
+            }
+        }
+
+        if ($removed) {
+            Taxonomy::removeOrphanNodes();
+        }
+    }
+
+    protected function getCategoryProducts(int $catId): array
+    {
+        $db    = $this->getDatabase();
+        $query = $db->getQuery(true)
+            ->select($db->quoteName(['a.id', 'a.state', 'a.access', 'p.j2commerce_product_id', 'p.enabled', 'p.visibility']))
+            ->from($db->quoteName('#__content', 'a'))
+            ->join(
+                'INNER',
+                $db->quoteName('#__j2commerce_products', 'p') . ' ON ' .
+                $db->quoteName('p.product_source') . ' = ' . $db->quote('com_content') .
+                ' AND ' . $db->quoteName('p.product_source_id') . ' = ' . $db->quoteName('a.id')
+            )
+            ->where($db->quoteName('a.catid') . ' = :catId')
+            ->bind(':catId', $catId, ParameterType::INTEGER);
+
+        return $db->setQuery($query)->loadObjectList();
+    }
+
+    /** The storefront shows a product only when its article and its category are both published (ProductVisibilityHelper). */
+    protected function translateState($item, $category = null)
+    {
+        return (int) $item === 1 && $category !== null && (int) $category === 1 ? 1 : 0;
+    }
+
+    /**
+     * The storefront requires both the article and the category view level, but a link carries one level.
+     * Public (1) is held by everyone, so the other level expresses both; two different restricted levels cannot.
+     */
+    protected function resolveAccess(int $articleAccess, int $categoryAccess): ?int
+    {
+        return match (true) {
+            $articleAccess === $categoryAccess, $categoryAccess === 1 => $articleAccess,
+            $articleAccess === 1                                      => $categoryAccess,
+            default                                                   => null,
+        };
     }
 
     // Item ids in this adapter are article ids (#__content.id), matching getItem() and the core state queries.
@@ -234,7 +284,7 @@ final class J2commerce extends Adapter implements SubscriberInterface
         return true;
     }
 
-    /** Indexes an enabled product, drops the entry of a disabled or missing one, and keeps its article out. */
+    /** Indexes a listed product, drops the entry of a disabled, hidden or missing one, and keeps its article out. */
     protected function reindex($id, ?int $productId = null)
     {
         $articleId = (int) $id;
@@ -334,12 +384,12 @@ final class J2commerce extends Adapter implements SubscriberInterface
         return (int) $db->setQuery($query)->loadResult();
     }
 
-    /** @return array{id: int, enabled: bool}|null */
+    /** @return array{id: int, listed: bool}|null */
     protected function getProductState(int $articleId): ?array
     {
         $db    = $this->getDatabase();
         $query = $db->getQuery(true)
-            ->select($db->quoteName(['j2commerce_product_id', 'enabled']))
+            ->select($db->quoteName(['j2commerce_product_id', 'enabled', 'visibility']))
             ->from($db->quoteName('#__j2commerce_products'))
             ->where($db->quoteName('product_source') . ' = ' . $db->quote('com_content'))
             ->where($db->quoteName('product_source_id') . ' = :articleId')
@@ -348,7 +398,7 @@ final class J2commerce extends Adapter implements SubscriberInterface
 
         $row = $db->setQuery($query)->loadObject();
 
-        return $row ? ['id' => (int) $row->j2commerce_product_id, 'enabled' => (int) $row->enabled === 1] : null;
+        return $row ? ['id' => (int) $row->j2commerce_product_id, 'listed' => (int) $row->enabled === 1 && (int) $row->visibility === 1] : null;
     }
 
     protected function getArticleIdForProduct(object $row): int
@@ -377,7 +427,7 @@ final class J2commerce extends Adapter implements SubscriberInterface
         return (int) $db->setQuery($query)->loadResult();
     }
 
-    /** Removes this adapter's entries whose product is disabled or gone. */
+    /** Removes this adapter's entries whose product is disabled, hidden or gone. */
     protected function removeOrphanedLinks(bool $removeTaxonomies): int
     {
         $db     = $this->getDatabase();
@@ -391,7 +441,8 @@ final class J2commerce extends Adapter implements SubscriberInterface
             ->select($db->quoteName(['j2commerce_product_id', 'product_source_id']))
             ->from($db->quoteName('#__j2commerce_products'))
             ->where($db->quoteName('product_source') . ' = ' . $db->quote('com_content'))
-            ->where($db->quoteName('enabled') . ' = 1');
+            ->where($db->quoteName('enabled') . ' = 1')
+            ->where($db->quoteName('visibility') . ' = 1');
 
         $enabled = $db->setQuery($query)->loadAssocList('j2commerce_product_id', 'product_source_id');
         $sources = array_flip(array_map('intval', $enabled));
@@ -547,9 +598,9 @@ final class J2commerce extends Adapter implements SubscriberInterface
                     continue;
                 }
 
-                // An article state change on an enabled product with an entry only moves the link state, as in core.
+                // An article state change on a listed product with an entry only moves the link state, as in core.
                 // A product context carries the enabled flag, not an article state, so it always reindexes.
-                if ($context !== 'com_j2commerce.product' && $product['enabled'] && $this->getLinks($articleId, $product['id']) !== []) {
+                if ($context !== 'com_j2commerce.product' && $product['listed'] && $this->getLinks($articleId, $product['id']) !== []) {
                     $stateOnly[] = $articleId;
                 } else {
                     $this->reindex($articleId, $product['id']);
@@ -663,16 +714,26 @@ final class J2commerce extends Adapter implements SubscriberInterface
             return;
         }
 
-        // Initialize the item parameters
-        $registry     = new Registry($item->params);
-        $item->params = clone ComponentHelper::getParams('com_j2commerce', true);
-        $item->params->merge($registry);
+        $access = $this->resolveAccess((int) $item->access, (int) $item->cat_access);
+
+        if ($access === null) {
+            $this->remove((int) $item->id, false, (int) ($item->j2commerce_product_id ?? 0));
+
+            return;
+        }
+
+        $item->access = $access;
+
+        // The item is serialized into the index, so it keeps only the article's own attribs; the merged set stays local.
+        $item->params  = new Registry($item->params);
+        $prepareParams = clone ComponentHelper::getParams('com_j2commerce', true);
+        $prepareParams->merge($item->params);
 
         $item->metadata = new Registry($item->metadata);
 
         // Trigger the onContentPrepare event
-        $item->summary = Helper::prepareContent($item->summary, $item->params, $item);
-        $item->body    = Helper::prepareContent($item->body, $item->params, $item);
+        $item->summary = Helper::prepareContent($item->summary, $prepareParams, $item);
+        $item->body    = Helper::prepareContent($item->body, $prepareParams, $item);
 
         // Determine URL based on redirect setting
         $redirectTo = $this->params->get('redirect_to', 'j2commerce');
@@ -745,7 +806,7 @@ final class J2commerce extends Adapter implements SubscriberInterface
         }
 
         // Translate the state. Articles should only be published if the category is published.
-        $item->state = $this->translateState($item->state, $item->cat_state);
+        $item->state = $this->translateState($item->state, (int) $item->cat_state);
 
         // Add the type taxonomy data
         $item->addTaxonomy('Type', $this->type_title);
@@ -966,51 +1027,36 @@ final class J2commerce extends Adapter implements SubscriberInterface
         $db = $this->getDatabase();
 
         // Build the query
-        $query = $query instanceof QueryInterface ? $query : $db->getQuery(true)
-            ->select([
-                $db->quoteName('a.id'),
-                $db->quoteName('a.title'),
-                $db->quoteName('a.alias'),
-                $db->quoteName('a.introtext', 'summary'),
-                $db->quoteName('a.fulltext', 'body'),
-                $db->quoteName('a.state'),
-                $db->quoteName('a.catid'),
-                $db->quoteName('a.created', 'start_date'),
-                $db->quoteName('a.created_by'),
-                $db->quoteName('a.created_by_alias'),
-                $db->quoteName('a.modified'),
-                $db->quoteName('a.modified_by'),
-                $db->quoteName('a.attribs', 'params'),
-                $db->quoteName('a.metakey'),
-                $db->quoteName('a.metadesc'),
-                $db->quoteName('a.metadata'),
-                $db->quoteName('a.language'),
-                $db->quoteName('a.access'),
-                $db->quoteName('a.version'),
-                $db->quoteName('a.ordering'),
-                $db->quoteName('a.publish_up', 'publish_start_date'),
-                $db->quoteName('a.publish_down', 'publish_end_date'),
-                $db->quoteName('c.title', 'category'),
-                $db->quoteName('c.published', 'cat_state'),
-                $db->quoteName('c.access', 'cat_access'),
-            ]);
+        $query = $query instanceof QueryInterface ? $query : $db->getQuery(true);
 
-        // Add product fields
-        $query->select($db->quoteName('p') . '.*');
-
-        // p.* re-introduces product columns whose names collide with the content
-        // article columns selected above (access, params, created_by, modified_by,
-        // ordering). On a duplicate column name the later one wins in the result
-        // row, so p.* would clobber the article values — critically a.access, since
-        // #__j2commerce_products.access defaults to 0 (an invalid view level), which
-        // drops every product from frontend Smart Search. Re-select the article
-        // columns last so the content values win.
+        // The item is serialized into the index, so the only product column selected is its id.
         $query->select([
-            $db->quoteName('a.access', 'access'),
+            $db->quoteName('a.id'),
+            $db->quoteName('a.title'),
+            $db->quoteName('a.alias'),
+            $db->quoteName('a.introtext', 'summary'),
+            $db->quoteName('a.fulltext', 'body'),
+            $db->quoteName('a.state'),
+            $db->quoteName('a.catid'),
+            $db->quoteName('a.created', 'start_date'),
+            $db->quoteName('a.created_by'),
+            $db->quoteName('a.created_by_alias'),
+            $db->quoteName('a.modified'),
+            $db->quoteName('a.modified_by'),
             $db->quoteName('a.attribs', 'params'),
-            $db->quoteName('a.created_by', 'created_by'),
-            $db->quoteName('a.modified_by', 'modified_by'),
-            $db->quoteName('a.ordering', 'ordering'),
+            $db->quoteName('a.metakey'),
+            $db->quoteName('a.metadesc'),
+            $db->quoteName('a.metadata'),
+            $db->quoteName('a.language'),
+            $db->quoteName('a.access'),
+            $db->quoteName('a.version'),
+            $db->quoteName('a.ordering'),
+            $db->quoteName('a.publish_up', 'publish_start_date'),
+            $db->quoteName('a.publish_down', 'publish_end_date'),
+            $db->quoteName('c.title', 'category'),
+            $db->quoteName('c.published', 'cat_state'),
+            $db->quoteName('c.access', 'cat_access'),
+            $db->quoteName('p.j2commerce_product_id'),
         ]);
 
         // Handle the alias CASE WHEN portion of the query
@@ -1035,13 +1081,14 @@ final class J2commerce extends Adapter implements SubscriberInterface
         // From tables
         $query->from($db->quoteName('#__content', 'a'));
 
-        // Join with J2Commerce products (only enabled products with com_content source)
+        // Join with J2Commerce products (only enabled, catalog-listed products with com_content source)
         $query->join(
             'INNER',
             $db->quoteName('#__j2commerce_products', 'p') . ' ON ' .
             $db->quoteName('p.product_source') . ' = ' . $db->quote('com_content') .
             ' AND ' . $db->quoteName('p.product_source_id') . ' = ' . $db->quoteName('a.id') .
-            ' AND ' . $db->quoteName('p.enabled') . ' = 1'
+            ' AND ' . $db->quoteName('p.enabled') . ' = 1' .
+            ' AND ' . $db->quoteName('p.visibility') . ' = 1'
         );
 
         // Join with manufacturers
@@ -1084,6 +1131,9 @@ final class J2commerce extends Adapter implements SubscriberInterface
             $db->quoteName('#__j2commerce_productimages', 'img') . ' ON ' .
             $db->quoteName('img.product_id') . ' = ' . $db->quoteName('p.j2commerce_product_id')
         );
+
+        // getItems() pages with LIMIT/OFFSET; without a stable order a batch can skip a product.
+        $query->order([$db->quoteName('a.id') . ' ASC', $db->quoteName('img.j2commerce_productimage_id') . ' ASC']);
 
         return $query;
     }
