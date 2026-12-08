@@ -25,6 +25,9 @@ final class ProductApiSchema
 
     public const IMAGE_FIELDS = ['main_image', 'main_image_alt', 'thumb_image', 'thumb_image_alt'];
 
+    /** Most gallery images (`additional_images`) one product may carry through the API. */
+    public const GALLERY_MAX = 50;
+
     /** #__j2commerce_variants.price is decimal(15,5). */
     public const PRICE_MAX = 9999999999.99999;
 
@@ -113,6 +116,9 @@ final class ProductApiSchema
         foreach (self::IMAGE_FIELDS as $field) {
             $accepts[$field] = self::key('string', false, 'both', str_ends_with($field, '_alt') ? 'Alt text' : 'Path under a store image folder');
         }
+
+        $accepts['additional_images'] = self::key('list', false, 'both', \sprintf('Gallery in display order, %d at most: each a path under a store image folder or {path, alt?}. '
+            . 'Replaces the whole gallery ([] clears it) and empties its thumb and tiny derivatives; regenerate them in the admin', self::GALLERY_MAX));
 
         return new self('', $accepts);
     }

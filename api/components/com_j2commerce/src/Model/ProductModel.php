@@ -23,6 +23,7 @@ use J2Commerce\Component\J2commerce\Administrator\Model\ProductModel as AdminPro
 use J2Commerce\Component\J2commerce\Administrator\Service\ProductOptionService;
 use J2Commerce\Component\J2commerce\Administrator\Service\ProductService;
 use J2Commerce\Component\J2commerce\Administrator\Service\VariantMatrixService;
+use J2Commerce\Component\J2commerce\Administrator\Table\ProductimageTable;
 use Joomla\CMS\Application\CMSApplicationInterface;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Log\Log;
@@ -740,7 +741,105 @@ class ProductModel extends AdminProductModel
             }
         }
 
+        if (\array_key_exists('additional_images', $posted)) {
+            $images += $this->galleryFields($posted['additional_images'], $errors);
+        }
+
         return $images;
+    }
+
+    /**
+     * The gallery columns for `additional_images`, keyed from 0 in display order. The thumb and tiny
+     * derivatives of the old gallery no longer match it, so they are emptied for the admin to regenerate.
+     *
+     * @param list<array{pointer: string, detail: string}> $errors  Appended to.
+     * @return array<string, string>
+     */
+    private function galleryFields(mixed $gallery, array &$errors): array
+    {
+        if (!\is_array($gallery) || !array_is_list($gallery) || \count($gallery) > ProductApiSchema::GALLERY_MAX) {
+            $errors[] = ['pointer' => '/additional_images', 'detail' => \sprintf('must be a list of at most %d images.', ProductApiSchema::GALLERY_MAX)];
+
+            return [];
+        }
+
+        $paths = [];
+        $alts  = [];
+
+        foreach ($gallery as $i => $item) {
+            if (\is_array($item) && array_diff(array_keys($item), ['path', 'alt']) !== []) {
+                $errors[] = ['pointer' => '/additional_images/' . $i, 'detail' => 'accepts only path and alt.'];
+
+                continue;
+            }
+
+            $image = $this->galleryItem($item);
+
+            if ($image === null) {
+                $errors[] = ['pointer' => '/additional_images/' . $i, 'detail' => 'must be a file in one of the store image folders, as a path or {path, alt} with a text alt.'];
+
+                continue;
+            }
+
+            [$paths[], $alts[]] = $image;
+        }
+
+        return [
+            'additional_images'           => ProductimageTable::encodeGalleryJson($paths),
+            'additional_images_alt'       => ProductimageTable::encodeGalleryJson($alts),
+            'additional_thumb_images'     => '{}',
+            'additional_thumb_images_alt' => '{}',
+            'additional_tiny_images'      => '{}',
+            'additional_tiny_images_alt'  => '{}',
+        ];
+    }
+
+    /**
+     * One gallery entry as [path, alt], or null when it is not a valid one. UTF-8 is checked here because
+     * a `data` form post is not decoded JSON, and encodeGalleryJson() would turn bad bytes into an empty gallery.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function galleryItem(mixed $item): ?array
+    {
+        $path = \is_array($item) ? ($item['path'] ?? null) : $item;
+        $alt  = \is_array($item) ? ($item['alt'] ?? '') : '';
+
+        if (!\is_string($path) || !\is_string($alt) || !mb_check_encoding($path . $alt, 'UTF-8')) {
+            return null;
+        }
+
+        $path = trim($path);
+
+        return $path !== '' && ProductApiSchema::isLocalImage($path)
+            ? [$path, mb_substr(strip_tags(trim($alt)), 0, self::TEXT_MAX_LENGTH)]
+            : null;
+    }
+
+    /**
+     * The stored gallery columns as the list POST and PATCH take, so a read can be sent back unchanged.
+     *
+     * @return list<array{path: string, alt: string}>
+     */
+    private function galleryList(mixed $images, mixed $alts): array
+    {
+        $paths = json_decode((string) $images, true);
+        $alts  = json_decode((string) $alts, true);
+        $alts  = \is_array($alts) ? $alts : [];
+
+        if (!\is_array($paths)) {
+            return [];
+        }
+
+        $list = [];
+
+        foreach ($paths as $key => $path) {
+            if (\is_string($path) && $path !== '') {
+                $list[] = ['path' => $path, 'alt' => \is_string($alts[$key] ?? null) ? $alts[$key] : ''];
+            }
+        }
+
+        return $list;
     }
 
     /** One transaction around the write; a ProductApiException keeps its status, the rest is a logged server fault with a generic message. */
@@ -849,6 +948,7 @@ class ProductModel extends AdminProductModel
         $item->productfilter_ids = $this->filterLinks($id);
         $item->cross_sells       = $this->csvIds($item->cross_sells ?? null);
         $item->up_sells          = $this->csvIds($item->up_sells ?? null);
+        $item->additional_images = $this->galleryList($item->additional_images ?? null, $item->additional_images_alt ?? null);
 
         $handler  = $this->productService()->apiHandler($type);
         $typeData = $handler ? $handler->apiRead($item) : [];
