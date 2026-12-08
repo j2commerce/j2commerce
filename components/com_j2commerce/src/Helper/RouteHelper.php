@@ -398,6 +398,11 @@ abstract class RouteHelper
      * @return  string  The remove from cart route URL
      *
      * @since   6.0.0
+     *
+     * @deprecated  6.6.7 will be removed in 7.0. carts.remove takes a POST with the form token, so this
+     *              GET link is refused. Post carts.removeAjax with the form token, as the cart module layouts do.
+     *              Kept because template overrides of the cart module's hover layouts still call it.
+     *              DELETE WHEN: 7.0.
      */
     public static function getRemoveFromCartRoute(int $cartItemId): string
     {

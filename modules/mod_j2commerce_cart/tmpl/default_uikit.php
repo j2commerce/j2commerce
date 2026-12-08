@@ -111,7 +111,7 @@ try {
                     $lineTotal = (float) ($item->orderitem_final_price ?? $unitPrice * $itemQty);
                 }
                 ?>
-            <li class="j2commerce-minicart-item uk-padding-remove-horizontal" data-cartitem-id="<?php echo (int) $cartitemId; ?>">
+            <li class="j2c-minicart__item j2commerce-minicart-item uk-padding-remove-horizontal" data-cartitem-id="<?php echo (int) $cartitemId; ?>">
                 <div class="uk-flex uk-flex-top uk-grid-small" uk-grid>
                     <?php if (!empty($thumbImage)) : ?>
                         <div class="j2commerce-cart-thumb uk-width-auto" style="width:60px;">
@@ -123,16 +123,14 @@ try {
 
                     <div class="uk-width-expand">
                         <div class="uk-flex uk-flex-between uk-flex-top">
-                            <span class="cart-product-name uk-text-bold">
+                            <span class="cart-product-name uk-text-bold j2c-minicart__name">
                                 <?php echo htmlspecialchars($item->orderitem_name ?? '', ENT_QUOTES, 'UTF-8'); ?>
                             </span>
                             <?php if ($showRemove) : ?>
                                 <button type="button"
-                                        class="uk-text-danger uk-margin-small-left j2commerce-minicart-remove"
-                                        style="background:none;border:none;cursor:pointer;padding:0;"
+                                        class="uk-button uk-button-link uk-text-danger uk-margin-small-left uk-padding-remove-horizontal j2c-minicart__remove j2commerce-minicart-remove"
                                         data-cartitem-id="<?php echo (int) $cartitemId; ?>"
-                                        title="<?php echo Text::_('COM_J2COMMERCE_REMOVE'); ?>"
-                                        aria-label="<?php echo Text::_('COM_J2COMMERCE_REMOVE'); ?>">
+                                        aria-label="<?php echo htmlspecialchars(Text::sprintf('MOD_J2COMMERCE_CART_REMOVE_ITEM', $item->orderitem_name ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
                                     <span uk-icon="icon: close; ratio: 0.8" aria-hidden="true"></span>
                                 </button>
                             <?php endif; ?>
@@ -164,9 +162,9 @@ try {
                             <span class="uk-text-bold uk-text-right">
                                 <?php if ($discountInfo && $discountInfo->original_price > $discountInfo->final_price) : ?>
                                     <del class="uk-display-block uk-text-small uk-text-normal uk-text-decoration-line-through"><?php echo CurrencyHelper::format($discountInfo->original_price); ?></del>
-                                    <span class="uk-display-block"><?php echo CurrencyHelper::format($discountInfo->final_price); ?></span>
+                                    <span class="uk-display-block j2c-minicart__price"><?php echo CurrencyHelper::format($discountInfo->final_price); ?></span>
                                 <?php else : ?>
-                                    <?php echo CurrencyHelper::format($lineTotal); ?>
+                                    <span class="j2c-minicart__price"><?php echo CurrencyHelper::format($lineTotal); ?></span>
                                 <?php endif; ?>
                             </span>
                         </div>
@@ -184,9 +182,7 @@ try {
                         <tr>
                             <th scope="row" class="uk-text-muted uk-text-small">
                                 <?php echo htmlspecialchars($total['label'], ENT_QUOTES, 'UTF-8'); ?>
-                                <?php if (isset($total['link'])) : ?>
-                                    <?php echo $total['link']; ?>
-                                <?php endif; ?>
+                                <?php echo $total['after_title'] ?? ''; ?>
                             </th>
                             <td class="uk-text-right uk-text-bold"><?php echo $total['value']; ?></td>
                         </tr>
@@ -260,7 +256,19 @@ $wa = \Joomla\CMS\Factory::getApplication()->getDocument()->getWebAssetManager()
 $wa->useScript('messages');
 Text::script('JCLOSE');
 Text::script('ERROR');
+Text::script('COM_J2COMMERCE_CART_DELETE_ERROR');
 ?>
+<style>
+.j2commerce-minicart-remove {
+    min-width: 24px;
+    min-height: 24px;
+    line-height: 1;
+}
+.j2commerce-minicart-remove:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+</style>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     var baseUrl = <?php echo json_encode(rtrim(Uri::base(true), '/') . '/index.php', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
@@ -272,50 +280,60 @@ document.addEventListener('DOMContentLoaded', function () {
         (Array.from(document.querySelectorAll('input[type="hidden"][value="1"]'))
             .find((el) => /^[0-9a-f]{32}$/.test(el.name)) || {}).name || '';
 
+    // renderMessages() throws on a template without the system message container.
+    const showMessage = (type, text) => {
+        if (text && typeof Joomla !== 'undefined' && Joomla.renderMessages
+            && document.getElementById('system-message-container')) {
+            Joomla.renderMessages({ [type]: [text] });
+        }
+    };
+
+    // Several cart modules on one page share this listener, so each click posts once.
+    if (window.j2commerceMiniCartRemoveBound === true) {
+        return;
+    }
+    window.j2commerceMiniCartRemoveBound = true;
+
     document.addEventListener('click', function (e) {
-        var btn = e.target.closest('.j2commerce-minicart-remove');
-        if (!btn) return;
+        const btn = e.target.closest('.j2commerce-minicart-remove');
+        if (!btn || !btn.dataset.cartitemId) {
+            return;
+        }
 
         e.preventDefault();
-        var cartitemId = btn.dataset.cartitemId;
-        if (!cartitemId) return;
+        if (btn.getAttribute('aria-disabled') === 'true') {
+            return;
+        }
+        btn.setAttribute('aria-disabled', 'true');
 
-        btn.disabled = true;
+        const fail = (text) => {
+            btn.removeAttribute('aria-disabled');
+            btn.focus();
+            showMessage('error', text || Joomla.Text._('COM_J2COMMERCE_CART_DELETE_ERROR'));
+        };
 
-        var row = btn.closest('.j2commerce-minicart-item');
-
-        var formData = new FormData();
+        const formData = new FormData();
         formData.append('option', 'com_j2commerce');
         formData.append('task', 'carts.removeAjax');
-        formData.append('cartitem_id', cartitemId);
+        formData.append('cartitem_id', btn.dataset.cartitemId);
         formData.append(readFormToken(), '1');
 
-        fetch(baseUrl, {
-            method: 'POST',
-            body: formData,
-            headers: { 'Cache-Control': 'no-cache' }
-        })
-        .then(function (response) { return response.json(); })
-        .then(function (data) {
-            if (data.success) {
-                if (row) {
-                    row.style.transition = 'opacity 0.3s ease';
-                    row.style.opacity = '0';
+        fetch(baseUrl, { method: 'POST', body: formData, headers: { 'Cache-Control': 'no-cache' } })
+            .then((response) => {
+                if (!response.ok) {
+                    throw new Error(response.statusText);
                 }
-                setTimeout(function () {
+                return response.json();
+            })
+            .then((data) => {
+                if (data.success) {
                     document.dispatchEvent(new CustomEvent('j2commerce:cart:updated'));
-                }, 300);
-            } else {
-                btn.disabled = false;
-                if (data.message && typeof Joomla !== 'undefined' && Joomla.renderMessages) {
-                    Joomla.renderMessages({ error: [data.message] });
+                    showMessage('message', data.message);
+                    return;
                 }
-            }
-        })
-        .catch(function (error) {
-            console.error('Cart module remove error:', error);
-            btn.disabled = false;
-        });
+                fail(data.message);
+            })
+            .catch(() => fail(''));
     });
 });
 </script>

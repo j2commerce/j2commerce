@@ -111,7 +111,7 @@ try {
                     $lineTotal = (float) ($item->orderitem_final_price ?? $unitPrice * $itemQty);
                 }
                 ?>
-            <li class="list-group-item px-0 j2commerce-minicart-item" data-cartitem-id="<?php echo (int) $cartitemId; ?>">
+            <li class="list-group-item px-0 j2c-minicart__item j2commerce-minicart-item" data-cartitem-id="<?php echo (int) $cartitemId; ?>">
                 <div class="d-flex align-items-start gap-2">
                     <?php if (!empty($thumbImage)) : ?>
                         <div class="j2commerce-cart-thumb flex-shrink-0" style="width:60px;">
@@ -123,16 +123,15 @@ try {
 
                     <div class="flex-grow-1">
                         <div class="d-flex justify-content-between align-items-start">
-                            <span class="cart-product-name fw-semibold">
+                            <span class="cart-product-name fw-semibold j2c-minicart__name">
                                 <?php echo htmlspecialchars($item->orderitem_name ?? '', ENT_QUOTES, 'UTF-8'); ?>
                             </span>
                             <?php if ($showRemove) : ?>
                                 <button type="button"
-                                        class="btn btn-sm btn-link text-danger ms-2 flex-shrink-0 p-0 j2commerce-minicart-remove"
+                                        class="btn btn-link text-danger ms-2 p-1 lh-1 flex-shrink-0 j2c-minicart__remove j2commerce-minicart-remove"
                                         data-cartitem-id="<?php echo (int) $cartitemId; ?>"
-                                        title="<?php echo Text::_('COM_J2COMMERCE_REMOVE'); ?>"
-                                        aria-label="<?php echo Text::_('COM_J2COMMERCE_REMOVE'); ?>">
-                                    <span class="icon-times" aria-hidden="true"></span>
+                                        aria-label="<?php echo htmlspecialchars(Text::sprintf('MOD_J2COMMERCE_CART_REMOVE_ITEM', $item->orderitem_name ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
+                                    <span class="icon-times icon-fw" aria-hidden="true"></span>
                                 </button>
                             <?php endif; ?>
                         </div>
@@ -163,9 +162,9 @@ try {
                             <span class="fw-bold text-end">
                                 <?php if ($discountInfo && $discountInfo->original_price > $discountInfo->final_price) : ?>
                                     <del class="d-block small fw-normal text-decoration-line-through text-body-secondary"><?php echo CurrencyHelper::format($discountInfo->original_price); ?></del>
-                                    <span class="d-block"><?php echo CurrencyHelper::format($discountInfo->final_price); ?></span>
+                                    <span class="d-block j2c-minicart__price"><?php echo CurrencyHelper::format($discountInfo->final_price); ?></span>
                                 <?php else : ?>
-                                    <?php echo CurrencyHelper::format($lineTotal); ?>
+                                    <span class="j2c-minicart__price"><?php echo CurrencyHelper::format($lineTotal); ?></span>
                                 <?php endif; ?>
                             </span>
                         </div>
@@ -175,7 +174,7 @@ try {
             <?php endforeach; ?>
         </ul>
 
-        <?php // label is plain text and escaped; link/value are raw — get_formatted_order_totals() returns pre-built HTML (remove links, currency-formatted value).?>
+        <?php // label is plain text and escaped; after_title/value are pre-built HTML (plugin markup, currency-formatted value). The coupon/voucher remove links in 'link' only work on the cart and checkout pages.?>
         <?php if ($order && method_exists($order, 'get_formatted_order_totals')) : ?>
             <?php $totals = $order->get_formatted_order_totals(); ?>
             <?php if (!empty($totals)) : ?>
@@ -184,9 +183,7 @@ try {
                         <tr>
                             <th scope="row" class="text-body-secondary small">
                                 <?php echo htmlspecialchars($total['label'], ENT_QUOTES, 'UTF-8'); ?>
-                                <?php if (isset($total['link'])) : ?>
-                                    <?php echo $total['link']; ?>
-                                <?php endif; ?>
+                                <?php echo $total['after_title'] ?? ''; ?>
                             </th>
                             <td class="text-end fw-bold"><?php echo $total['value']; ?></td>
                         </tr>
@@ -208,18 +205,14 @@ $showViewCartBtn         = $showViewCart && !empty($cartUrl);
         <div class="j2commerce-minicart-button d-grid gap-2 mt-2">
             <?php if ($showCheckoutBtn) : ?>
                 <a class="btn btn-primary j2commerce-minicart-checkout-btn"
-                   href="<?php echo htmlspecialchars($checkoutUrl, ENT_QUOTES, 'UTF-8'); ?>"
-                   role="button"
-                   aria-label="<?php echo htmlspecialchars(Text::_('MOD_J2COMMERCE_CART_CHECKOUT'), ENT_QUOTES, 'UTF-8'); ?>">
+                   href="<?php echo htmlspecialchars($checkoutUrl, ENT_QUOTES, 'UTF-8'); ?>">
                     <?php echo Text::_('MOD_J2COMMERCE_CART_CHECKOUT'); ?>
                 </a>
             <?php endif; ?>
             <?php echo J2CommerceHelper::plugin()->eventWithHtml('AfterDisplayCheckoutButton', [$order ?? null]); ?>
             <?php if ($showViewCartBtn) : ?>
                 <a class="<?php echo $viewCartClass; ?>"
-                   href="<?php echo htmlspecialchars($cartUrl, ENT_QUOTES, 'UTF-8'); ?>"
-                   role="button"
-                   aria-label="<?php echo htmlspecialchars(Text::_('MOD_J2COMMERCE_CART_VIEW_CART'), ENT_QUOTES, 'UTF-8'); ?>">
+                   href="<?php echo htmlspecialchars($cartUrl, ENT_QUOTES, 'UTF-8'); ?>">
                     <?php echo Text::_('MOD_J2COMMERCE_CART_VIEW_CART'); ?>
                 </a>
             <?php endif; ?>
@@ -244,6 +237,7 @@ $wa = \Joomla\CMS\Factory::getApplication()->getDocument()->getWebAssetManager()
 $wa->useScript('messages');
 Text::script('JCLOSE');
 Text::script('ERROR');
+Text::script('COM_J2COMMERCE_CART_DELETE_ERROR');
 ?>
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -256,50 +250,60 @@ document.addEventListener('DOMContentLoaded', function () {
         (Array.from(document.querySelectorAll('input[type="hidden"][value="1"]'))
             .find((el) => /^[0-9a-f]{32}$/.test(el.name)) || {}).name || '';
 
+    // renderMessages() throws on a template without the system message container.
+    const showMessage = (type, text) => {
+        if (text && typeof Joomla !== 'undefined' && Joomla.renderMessages
+            && document.getElementById('system-message-container')) {
+            Joomla.renderMessages({ [type]: [text] });
+        }
+    };
+
+    // Several cart modules on one page share this listener, so each click posts once.
+    if (window.j2commerceMiniCartRemoveBound === true) {
+        return;
+    }
+    window.j2commerceMiniCartRemoveBound = true;
+
     document.addEventListener('click', function (e) {
-        var btn = e.target.closest('.j2commerce-minicart-remove');
-        if (!btn) return;
+        const btn = e.target.closest('.j2commerce-minicart-remove');
+        if (!btn || !btn.dataset.cartitemId) {
+            return;
+        }
 
         e.preventDefault();
-        var cartitemId = btn.dataset.cartitemId;
-        if (!cartitemId) return;
+        if (btn.getAttribute('aria-disabled') === 'true') {
+            return;
+        }
+        btn.setAttribute('aria-disabled', 'true');
 
-        btn.disabled = true;
+        const fail = (text) => {
+            btn.removeAttribute('aria-disabled');
+            btn.focus();
+            showMessage('error', text || Joomla.Text._('COM_J2COMMERCE_CART_DELETE_ERROR'));
+        };
 
-        var row = btn.closest('.j2commerce-minicart-item');
-
-        var formData = new FormData();
+        const formData = new FormData();
         formData.append('option', 'com_j2commerce');
         formData.append('task', 'carts.removeAjax');
-        formData.append('cartitem_id', cartitemId);
+        formData.append('cartitem_id', btn.dataset.cartitemId);
         formData.append(readFormToken(), '1');
 
-        fetch(baseUrl, {
-            method: 'POST',
-            body: formData,
-            headers: { 'Cache-Control': 'no-cache' }
-        })
-        .then(function (response) { return response.json(); })
-        .then(function (data) {
-            if (data.success) {
-                if (row) {
-                    row.style.transition = 'opacity 0.3s ease';
-                    row.style.opacity = '0';
+        fetch(baseUrl, { method: 'POST', body: formData, headers: { 'Cache-Control': 'no-cache' } })
+            .then((response) => {
+                if (!response.ok) {
+                    throw new Error(response.statusText);
                 }
-                setTimeout(function () {
+                return response.json();
+            })
+            .then((data) => {
+                if (data.success) {
                     document.dispatchEvent(new CustomEvent('j2commerce:cart:updated'));
-                }, 300);
-            } else {
-                btn.disabled = false;
-                if (data.message && typeof Joomla !== 'undefined' && Joomla.renderMessages) {
-                    Joomla.renderMessages({ error: [data.message] });
+                    showMessage('message', data.message);
+                    return;
                 }
-            }
-        })
-        .catch(function (error) {
-            console.error('Cart module remove error:', error);
-            btn.disabled = false;
-        });
+                fail(data.message);
+            })
+            .catch(() => fail(''));
     });
 });
 </script>

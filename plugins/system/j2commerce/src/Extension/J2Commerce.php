@@ -33,6 +33,7 @@ use Joomla\CMS\Component\Router\RouterViewConfiguration;
 use Joomla\CMS\Document\HtmlDocument;
 use Joomla\CMS\Event\Menu\AfterGetMenuTypeOptionsEvent;
 use Joomla\CMS\Event\Model\BeforeSaveEvent;
+use Joomla\CMS\Event\Module\AfterModuleListEvent;
 use Joomla\CMS\Event\Result\ResultAwareInterface;
 use Joomla\CMS\Factory;
 use Joomla\CMS\HTML\HTMLHelper;
@@ -146,7 +147,36 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             'onPageCacheGetKey'                  => 'onPageCacheGetKey',
             'onAfterGetMenuTypeOptions'          => 'onAfterGetMenuTypeOptions',
             'onTableAfterReset'                  => 'onTableAfterReset',
+            'onAfterModuleList'                  => 'onAfterModuleList',
         ];
+    }
+
+    /**
+     * Keep the cart module out of Joomla's module cache: its output is per visitor, and an
+     * instance saved while the manifest still offered caching keeps cache=1 in its params.
+     */
+    public function onAfterModuleList(AfterModuleListEvent $event): void
+    {
+        $modules = $event->getModules();
+        $changed = false;
+
+        foreach ($modules as $module) {
+            if (($module->module ?? '') !== 'mod_j2commerce_cart') {
+                continue;
+            }
+
+            $params = json_decode((string) ($module->params ?? ''), true);
+
+            if (\is_array($params) && (string) ($params['cache'] ?? '0') !== '0') {
+                $params['cache'] = '0';
+                $module->params  = json_encode($params);
+                $changed         = true;
+            }
+        }
+
+        if ($changed) {
+            $event->updateModules($modules);
+        }
     }
 
     /**
