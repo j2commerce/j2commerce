@@ -41,6 +41,7 @@ class JsonapiView extends J2CommerceJsonapiView
         'main_image_alt',
         'thumb_image',
         'thumb_image_alt',
+        'additional_images',
         'productfilter_ids',
         'cross_sells',
         'up_sells',
