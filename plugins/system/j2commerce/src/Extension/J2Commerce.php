@@ -2146,6 +2146,22 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         Text::script('COM_J2COMMERCE_N_CART_ITEMS_MORE');
     }
 
+    private function registerUikitContrastStyle(HtmlDocument $document): void
+    {
+        // UIkit's default .uk-text-muted is #999 with !important: 2.8:1 on white, where prices, SKUs and labels need
+        // 4.5:1. The UIkit theme comes from the site template, so the rule is scoped to J2Commerce markup only, and
+        // skips UIkit's inverse (dark) containers, whose own muted color already sits on a dark background.
+        if (!PluginHelper::isEnabled('j2commerce', 'app_uikit')) {
+            return;
+        }
+
+        $document->getWebAssetManager()->addInlineStyle(
+            ':is(.j2commerce,.j2commerce-cart-module) .uk-text-muted:not(:is(.uk-light,.uk-offcanvas-bar,.uk-overlay-primary,'
+            . '.uk-card-primary,.uk-card-secondary,.uk-section-primary,.uk-section-secondary,.uk-tile-primary,.uk-tile-secondary) *)'
+            . '{color:#666!important}'
+        );
+    }
+
     /**
      * Handle schema injection for J2Commerce pages.
      *
@@ -2172,6 +2188,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         }
 
         $this->registerCustomerStateAssets($document);
+        $this->registerUikitContrastStyle($document);
 
         // isAssetActive() throws for an asset no extension registered on this page.
         $wa = $document->getWebAssetManager();
