@@ -147,7 +147,7 @@ $checkoutPriceDisplay = (int) J2CommerceHelper::config()->get('checkout_price_di
 
                         <div class="uk-width-expand">
                             <div class="uk-flex uk-flex-between">
-                                <p class="uk-margin-remove-bottom uk-text-bold">
+                                <p class="uk-margin-remove-bottom uk-text-bold j2c-minicart__name">
                                     <?php echo htmlspecialchars($item->orderitem_name ?? '', ENT_QUOTES, 'UTF-8'); ?>
                                 </p>
                                 <?php if ($showRemove) : ?>
@@ -168,9 +168,9 @@ $checkoutPriceDisplay = (int) J2CommerceHelper::config()->get('checkout_price_di
                                 <?php endif; ?>
                                 <?php if ($discountInfo && $discountInfo->original_price > $discountInfo->final_price) : ?>
                                     <del class="uk-text-decoration-line-through"><?php echo CurrencyHelper::format($discountInfo->original_price / $unitQty); ?></del>
-                                    <?php echo CurrencyHelper::format($discountInfo->final_price / $unitQty); ?>
+                                    <span class="j2c-minicart__price"><?php echo CurrencyHelper::format($discountInfo->final_price / $unitQty); ?></span>
                                 <?php else : ?>
-                                    <?php echo CurrencyHelper::format($itemPrice); ?>
+                                    <span class="j2c-minicart__price"><?php echo CurrencyHelper::format($itemPrice); ?></span>
                                 <?php endif; ?>
                             </div>
 
@@ -368,8 +368,10 @@ Text::script('COM_J2COMMERCE_CART_DELETE_ERROR');
         (Array.from(document.querySelectorAll('input[type="hidden"][value="1"]'))
             .find((el) => /^[0-9a-f]{32}$/.test(el.name)) || {}).name || '';
 
+    // renderMessages() throws on a template without the system message container.
     const showMessage = (type, text) => {
-        if (text && typeof Joomla !== 'undefined' && Joomla.renderMessages) {
+        if (text && typeof Joomla !== 'undefined' && Joomla.renderMessages
+            && document.getElementById('system-message-container')) {
             Joomla.renderMessages({ [type]: [text] });
         }
     };
@@ -407,8 +409,8 @@ Text::script('COM_J2COMMERCE_CART_DELETE_ERROR');
             })
             .then((data) => {
                 if (data.success) {
-                    showMessage('message', data.message);
                     document.dispatchEvent(new CustomEvent('j2commerce:cart:updated'));
+                    showMessage('message', data.message);
                     return;
                 }
                 fail(data.message);

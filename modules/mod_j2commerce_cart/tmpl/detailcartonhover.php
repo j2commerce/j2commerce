@@ -147,7 +147,7 @@ $checkoutPriceDisplay = (int) J2CommerceHelper::config()->get('checkout_price_di
 
                         <div class="flex-grow-1">
                             <div class="d-flex justify-content-between">
-                                <p class="mb-0 fw-semibold">
+                                <p class="mb-0 fw-semibold j2c-minicart__name">
                                     <?php echo htmlspecialchars($item->orderitem_name ?? '', ENT_QUOTES, 'UTF-8'); ?>
                                 </p>
                                 <?php if ($showRemove) : ?>
@@ -168,9 +168,9 @@ $checkoutPriceDisplay = (int) J2CommerceHelper::config()->get('checkout_price_di
                                 <?php endif; ?>
                                 <?php if ($discountInfo && $discountInfo->original_price > $discountInfo->final_price) : ?>
                                     <del class="text-decoration-line-through text-body-secondary"><?php echo CurrencyHelper::format($discountInfo->original_price / $unitQty); ?></del>
-                                    <?php echo CurrencyHelper::format($discountInfo->final_price / $unitQty); ?>
+                                    <span class="j2c-minicart__price"><?php echo CurrencyHelper::format($discountInfo->final_price / $unitQty); ?></span>
                                 <?php else : ?>
-                                    <?php echo CurrencyHelper::format($itemPrice); ?>
+                                    <span class="j2c-minicart__price"><?php echo CurrencyHelper::format($itemPrice); ?></span>
                                 <?php endif; ?>
                             </div>
 
@@ -200,18 +200,14 @@ $checkoutPriceDisplay = (int) J2CommerceHelper::config()->get('checkout_price_di
             <div class="card-footer d-grid gap-2">
                 <?php if ($showCheckoutBtn) : ?>
                     <a class="btn btn-primary j2commerce-minicart-checkout-btn"
-                       href="<?php echo htmlspecialchars($checkoutUrl, ENT_QUOTES, 'UTF-8'); ?>"
-                       role="button"
-                       aria-label="<?php echo htmlspecialchars(Text::_('MOD_J2COMMERCE_CART_CHECKOUT'), ENT_QUOTES, 'UTF-8'); ?>">
+                       href="<?php echo htmlspecialchars($checkoutUrl, ENT_QUOTES, 'UTF-8'); ?>">
                         <?php echo Text::_('MOD_J2COMMERCE_CART_CHECKOUT'); ?>
                     </a>
                 <?php endif; ?>
                 <?php echo J2CommerceHelper::plugin()->eventWithHtml('AfterDisplayCheckoutButton', [$order ?? null]); ?>
                 <?php if ($showViewCartBtn) : ?>
                     <a class="<?php echo $viewCartClass; ?>"
-                       href="<?php echo htmlspecialchars($cartUrl, ENT_QUOTES, 'UTF-8'); ?>"
-                       role="button"
-                       aria-label="<?php echo htmlspecialchars(Text::_('MOD_J2COMMERCE_CART_VIEW_CART'), ENT_QUOTES, 'UTF-8'); ?>">
+                       href="<?php echo htmlspecialchars($cartUrl, ENT_QUOTES, 'UTF-8'); ?>">
                         <?php echo Text::_('MOD_J2COMMERCE_CART_VIEW_CART'); ?>
                     </a>
                 <?php endif; ?>
@@ -366,8 +362,10 @@ Text::script('COM_J2COMMERCE_CART_DELETE_ERROR');
         (Array.from(document.querySelectorAll('input[type="hidden"][value="1"]'))
             .find((el) => /^[0-9a-f]{32}$/.test(el.name)) || {}).name || '';
 
+    // renderMessages() throws on a template without the system message container.
     const showMessage = (type, text) => {
-        if (text && typeof Joomla !== 'undefined' && Joomla.renderMessages) {
+        if (text && typeof Joomla !== 'undefined' && Joomla.renderMessages
+            && document.getElementById('system-message-container')) {
             Joomla.renderMessages({ [type]: [text] });
         }
     };
@@ -405,8 +403,8 @@ Text::script('COM_J2COMMERCE_CART_DELETE_ERROR');
             })
             .then((data) => {
                 if (data.success) {
-                    showMessage('message', data.message);
                     document.dispatchEvent(new CustomEvent('j2commerce:cart:updated'));
+                    showMessage('message', data.message);
                     return;
                 }
                 fail(data.message);

@@ -406,9 +406,10 @@ class CartsController extends BaseController
      */
     public function update(): void
     {
-        UtilitiesHelper::clearCache();
         UtilitiesHelper::sendNoCacheHeaders();
         $this->checkToken();
+
+        UtilitiesHelper::clearCache();
 
         $model  = $this->getCartModel();
         $result = $model->update();
@@ -432,9 +433,10 @@ class CartsController extends BaseController
      */
     public function clearCart(): void
     {
-        UtilitiesHelper::clearCache();
         UtilitiesHelper::sendNoCacheHeaders();
         $this->checkToken();
+
+        UtilitiesHelper::clearCache();
 
         $model = $this->getCartModel();
         $items = $model->getItems();
@@ -461,7 +463,6 @@ class CartsController extends BaseController
      */
     public function clearCartAjax(): void
     {
-        UtilitiesHelper::clearCache();
         UtilitiesHelper::sendNoCacheHeaders();
         $this->startAjaxBuffer();
 
@@ -472,6 +473,8 @@ class CartsController extends BaseController
             $json['message'] = Text::_('JINVALID_TOKEN');
             $this->sendJsonResponse($json);
         }
+
+        UtilitiesHelper::clearCache();
 
         try {
             $model = $this->getCartModel();
@@ -621,7 +624,6 @@ class CartsController extends BaseController
      */
     public function updateQuantityAjax(): void
     {
-        UtilitiesHelper::clearCache();
         UtilitiesHelper::sendNoCacheHeaders();
         $this->startAjaxBuffer();
 
@@ -632,6 +634,8 @@ class CartsController extends BaseController
             $json['message'] = Text::_('JINVALID_TOKEN');
             $this->sendJsonResponse($json);
         }
+
+        UtilitiesHelper::clearCache();
 
         $cartitemId = $this->input->getInt('cartitem_id', 0);
         $newQty     = $this->input->getInt('qty', 1);
@@ -796,7 +800,6 @@ class CartsController extends BaseController
      */
     public function getTotalsAjax(): void
     {
-        UtilitiesHelper::clearCache();
         UtilitiesHelper::sendNoCacheHeaders();
         $this->startAjaxBuffer();
 
@@ -807,6 +810,8 @@ class CartsController extends BaseController
             $json['message'] = Text::_('JINVALID_TOKEN');
             $this->sendJsonResponse($json);
         }
+
+        UtilitiesHelper::clearCache();
 
         // Refresh shipping methods so stale selections are corrected before
         // the order is built and totals rendered.
@@ -881,16 +886,18 @@ class CartsController extends BaseController
         // Access, language and publish-window filters as in ModuleHelper::getModuleList(). Menu assignment
         // is skipped: the request carries no Itemid, and the page script only replaces modules it already shows.
         $load = function (array $languages) use ($db, $levels, $now): array {
-            $query = $db->createQuery()
+            $moduleName = 'mod_j2commerce_cart';
+            $query      = $db->createQuery()
                 ->select($db->quoteName(['id', 'title', 'module', 'position', 'content', 'showtitle', 'params']))
                 ->from($db->quoteName('#__modules'))
-                ->where($db->quoteName('module') . ' = ' . $db->quote('mod_j2commerce_cart'))
+                ->where($db->quoteName('module') . ' = :moduleName')
                 ->where($db->quoteName('published') . ' = 1')
                 ->where($db->quoteName('client_id') . ' = 0')
                 ->whereIn($db->quoteName('access'), $levels)
                 ->whereIn($db->quoteName('language'), $languages, ParameterType::STRING)
                 ->where('(' . $db->quoteName('publish_up') . ' IS NULL OR ' . $db->quoteName('publish_up') . ' <= :publishUp)')
                 ->where('(' . $db->quoteName('publish_down') . ' IS NULL OR ' . $db->quoteName('publish_down') . ' >= :publishDown)')
+                ->bind(':moduleName', $moduleName)
                 ->bind(':publishUp', $now)
                 ->bind(':publishDown', $now);
 
@@ -926,9 +933,10 @@ class CartsController extends BaseController
      */
     public function setcurrency(): void
     {
-        UtilitiesHelper::clearCache();
         UtilitiesHelper::sendNoCacheHeaders();
         $this->checkToken();
+
+        UtilitiesHelper::clearCache();
 
         $currency     = J2CommerceHelper::currency();
         $currencyCode = $this->input->getString('currency_code', '');
@@ -964,8 +972,9 @@ class CartsController extends BaseController
     public function applyCoupon(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->checkToken();
+
+        UtilitiesHelper::clearCache();
 
         $model  = $this->getCartModel();
         $coupon = $this->input->getString('coupon', '');
@@ -1029,8 +1038,9 @@ class CartsController extends BaseController
     public function removeCoupon(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->checkToken();
+
+        UtilitiesHelper::clearCache();
 
         $model       = $this->getCartModel();
         $couponModel = $this->factory->createModel('Coupon', 'Administrator');
@@ -1059,8 +1069,9 @@ class CartsController extends BaseController
     public function applyVoucher(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->checkToken();
+
+        UtilitiesHelper::clearCache();
 
         $model        = $this->getCartModel();
         $voucher      = $this->input->getString('voucher', '');
@@ -1090,8 +1101,9 @@ class CartsController extends BaseController
     public function removeVoucher(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->checkToken();
+
+        UtilitiesHelper::clearCache();
 
         J2CommerceHelper::plugin()->event('BeforeRemoveVoucher');
 
@@ -1121,12 +1133,13 @@ class CartsController extends BaseController
     public function applyCouponAjax(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->startAjaxBuffer();
 
         if (!$this->validateAjaxToken()) {
             $this->sendJsonResponse(['success' => false, 'message' => Text::_('JINVALID_TOKEN')]);
         }
+
+        UtilitiesHelper::clearCache();
 
         $coupon = $this->input->getString('coupon', '');
 
@@ -1200,12 +1213,13 @@ class CartsController extends BaseController
     public function removeCouponAjax(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->startAjaxBuffer();
 
         if (!$this->validateAjaxToken()) {
             $this->sendJsonResponse(['success' => false, 'message' => Text::_('JINVALID_TOKEN')]);
         }
+
+        UtilitiesHelper::clearCache();
 
         $json = [];
 
@@ -1243,12 +1257,13 @@ class CartsController extends BaseController
     public function applyVoucherAjax(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->startAjaxBuffer();
 
         if (!$this->validateAjaxToken()) {
             $this->sendJsonResponse(['success' => false, 'message' => Text::_('JINVALID_TOKEN')]);
         }
+
+        UtilitiesHelper::clearCache();
 
         $voucher = $this->input->getString('voucher', '');
 
@@ -1300,12 +1315,13 @@ class CartsController extends BaseController
     public function removeVoucherAjax(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->startAjaxBuffer();
 
         if (!$this->validateAjaxToken()) {
             $this->sendJsonResponse(['success' => false, 'message' => Text::_('JINVALID_TOKEN')]);
         }
+
+        UtilitiesHelper::clearCache();
 
         $json = [];
 
@@ -1345,12 +1361,13 @@ class CartsController extends BaseController
     public function estimate(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->startAjaxBuffer();
 
         if (!$this->validateAjaxToken()) {
             $this->sendJsonResponse(['success' => false, 'error' => Text::_('JINVALID_TOKEN')]);
         }
+
+        UtilitiesHelper::clearCache();
 
         $model   = $this->getCartModel();
         $session = $this->app->getSession();
@@ -1429,7 +1446,6 @@ class CartsController extends BaseController
     public function estimateAjax(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->startAjaxBuffer();
 
         $json = [];
@@ -1439,6 +1455,8 @@ class CartsController extends BaseController
             $json['message'] = Text::_('JINVALID_TOKEN');
             $this->sendJsonResponse($json);
         }
+
+        UtilitiesHelper::clearCache();
 
         $model   = $this->getCartModel();
         $session = $this->app->getSession();
@@ -1550,7 +1568,6 @@ class CartsController extends BaseController
     public function shippingUpdate(): void
     {
         UtilitiesHelper::sendNoCacheHeaders();
-        UtilitiesHelper::clearCache();
         $this->startAjaxBuffer();
 
         // A template override of default_calculator.php / default_shipping.php still sends
@@ -1567,6 +1584,8 @@ class CartsController extends BaseController
 
             $this->sendJsonResponse(['success' => false, 'message' => Text::_('JINVALID_TOKEN')]);
         }
+
+        UtilitiesHelper::clearCache();
 
         $json    = [];
         $model   = $this->getCartModel();

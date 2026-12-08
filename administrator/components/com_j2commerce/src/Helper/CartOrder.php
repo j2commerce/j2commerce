@@ -3277,8 +3277,10 @@ class CartOrder
                         $label = $discountTitle;
                     }
 
-                    // Plugin markup after the discount title rides in 'link' — templates escape 'label' as plain text
-                    $link = J2CommerceHelper::plugin()->eventWithHtml('AfterDisplayDiscountTitle', [$this, $discount]) . $link;
+                    // Plugin markup after the discount title rides in 'link' — templates escape 'label' as plain text.
+                    // 'after_title' carries it alone for places without the coupon/voucher remove handlers (cart module).
+                    $afterTitle = J2CommerceHelper::plugin()->eventWithHtml('AfterDisplayDiscountTitle', [$this, $discount]);
+                    $link       = $afterTitle . $link;
 
                     $discountKey = $discountType . '_' . preg_replace('/[^a-z0-9_]/', '_', strtolower($discount->discount_code ?? 'discount'));
                     $value       = $line($discountKey, -$discountAmount);
@@ -3286,9 +3288,10 @@ class CartOrder
                     $value .= J2CommerceHelper::plugin()->eventWithHtml('AfterDisplayDiscountAmount', [$this, $discount]);
 
                     $totals[$discountKey] = [
-                        'label' => $label,
-                        'link'  => $link,
-                        'value' => $value,
+                        'label'       => $label,
+                        'link'        => $link,
+                        'after_title' => $afterTitle,
+                        'value'       => $value,
                     ];
                 }
             }
