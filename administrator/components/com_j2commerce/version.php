@@ -13,6 +13,6 @@
 
 // Version constants for J2Commerce
 \define('J2COMMERCE_PRO', true);
-\define('J2COMMERCE_VERSION', '6.6.6');
+\define('J2COMMERCE_VERSION', '6.7.0');
 \define('J2COMMERCE_EXTRA_VERSION', '');
-\define('J2COMMERCE_DATE', '2026-11-08');
+\define('J2COMMERCE_DATE', '2026-12-05');
