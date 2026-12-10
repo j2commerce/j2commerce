@@ -72,6 +72,9 @@ class ProductsController extends AdminProductsController
         'runTransition',
     ];
 
+    /** Set by execute() when the requested task is one of PUBLIC_SITE_TASKS. */
+    private bool $isPublicTask = false;
+
     /**
      * The public tasks read; without this they would inherit the admin controller's list and
      * WriteAccessTrait would demand j2commerce.editproducts from every shopper.
@@ -81,12 +84,23 @@ class ProductsController extends AdminProductsController
         return array_merge(parent::readTasks(), self::PUBLIC_SITE_TASKS);
     }
 
+    /**
+     * The public tasks need no permission; without this WriteAccessTrait would demand the
+     * admin controller's read action from every shopper. Other read tasks keep it.
+     */
+    protected function readAction(): ?string
+    {
+        return $this->isPublicTask ? null : parent::readAction();
+    }
+
     public function execute($task)
     {
         // Lower-cased to match BaseController::execute(), which lower-cases the task
         // before resolving it against $taskMap. Comparing the raw string here would
         // let a differently-cased task skip this gate and still dispatch.
         $lower = strtolower((string) $task);
+
+        $this->isPublicTask = \in_array($lower, self::PUBLIC_SITE_TASKS, true);
 
         // The storefront calls none of the inherited list-management methods and the administrator
         // reaches them through its own screen, so this client declines them outright rather than
@@ -99,7 +113,7 @@ class ProductsController extends AdminProductsController
             return false;
         }
 
-        if (!\in_array($lower, self::PUBLIC_SITE_TASKS, true) && !$this->authorizeVariantAjax()) {
+        if (!$this->isPublicTask && !$this->authorizeVariantAjax()) {
             $this->sendVariantJsonError(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'));
             return false;
         }
