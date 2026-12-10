@@ -467,7 +467,7 @@ class Downloadable implements ProductApiHandlerInterface
             J2CommerceHelper::plugin()->event('AfterProductFileSave', [
                 'productId' => $productId,
                 'fileTable' => $fileTable,
-                'fileData'  => $fileData,
+                'fileData'  => ['id' => $savedFileId] + $fileData,
             ]);
 
             if ($fileId === 0) {
