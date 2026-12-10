@@ -407,6 +407,8 @@ class Downloadable implements ProductApiHandlerInterface
         foreach ($files as $fileData) {
             $fileData    = (array) $fileData;
             $fileId      = (int) ($fileData['id'] ?? 0);
+            // Only this product's own rows may be updated; any other id is saved as a new row.
+            $fileId      = \in_array($fileId, $existingIds, true) ? $fileId : 0;
             $displayName = trim($fileData['display_name'] ?? '');
             $path        = trim($fileData['path'] ?? '');
 
@@ -465,7 +467,7 @@ class Downloadable implements ProductApiHandlerInterface
             J2CommerceHelper::plugin()->event('AfterProductFileSave', [
                 'productId' => $productId,
                 'fileTable' => $fileTable,
-                'fileData'  => $fileData,
+                'fileData'  => ['id' => $savedFileId] + $fileData,
             ]);
 
             if ($fileId === 0) {
