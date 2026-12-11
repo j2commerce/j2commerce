@@ -30,8 +30,9 @@ class ProductsController extends J2CommerceApiController
 
     public function getModel($name = '', $prefix = '', $config = [])
     {
-        // Use API-layer ProductModel (article + jcfields) for single-item requests
-        if (strtolower($name) === 'product') {
+        // Use API-layer ProductModel (article + jcfields) for single-item requests,
+        // and API-layer ProductsModel (modified_since) for the list
+        if (\in_array(strtolower($name), ['product', 'products'], true)) {
             $prefix = 'Api';
         }
 
@@ -69,6 +70,10 @@ class ProductsController extends J2CommerceApiController
 
         if (\array_key_exists('visibility', $apiFilterInfo)) {
             $this->modelState->set('filter.visibility', $filter->clean($apiFilterInfo['visibility'], 'INT'));
+        }
+
+        if (($modifiedSince = $this->modifiedSince($apiFilterInfo)) !== null) {
+            $this->modelState->set('filter.modified_since', $modifiedSince);
         }
 
         $apiListInfo = $this->input->get('list', [], 'array');
