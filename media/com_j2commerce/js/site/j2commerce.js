@@ -247,8 +247,9 @@ const J2Commerce = {
                 if (submitBtn) { if (submitBtn.tagName === 'BUTTON') submitBtn.textContent = actionDone; else submitBtn.value = actionDone; }
 
                 if (json.error.option) {
+                    let firstErrEl = null;
                     Object.entries(json.error.option).forEach(([key, msg]) => {
-                        const optEl = this.findById(form, `option-${key}`);
+                        const optEl = this.findById(form, `option-${key}`) || this.findById(form, `child-option-${key}`);
                         if (optEl) {
                             const span = document.createElement('span');
                             span.className = 'j2error';
@@ -256,8 +257,21 @@ const J2Commerce = {
                             span.setAttribute('role', 'alert');
                             span.textContent = msg;
                             optEl.insertAdjacentElement('afterend', span);
+                            // Keep the earliest option in page order, not response order.
+                            if (!firstErrEl || (firstErrEl.compareDocumentPosition(optEl) & Node.DOCUMENT_POSITION_PRECEDING)) {
+                                firstErrEl = optEl;
+                            }
                         }
                     });
+
+                    if (firstErrEl) {
+                        const target = firstErrEl.matches('input, select, textarea, button')
+                            ? firstErrEl
+                            : firstErrEl.querySelector('input:not([type="hidden"]), select, textarea, button');
+                        const reduce = this.prefersReducedMotion();
+                        firstErrEl.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+                        if (target) target.focus({ preventScroll: true });
+                    }
                 }
 
                 const notifications = form.querySelector('.j2commerce-notifications');
