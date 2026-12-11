@@ -66,6 +66,18 @@ const J2Commerce = {
     },
 
     /**
+     * Query string part naming the page's language, so an AJAX response (its text and its links)
+     * comes back in it. Empty on single-language sites.
+     * @returns {string}
+     */
+    getLanguageParam() {
+        const lang = typeof Joomla !== 'undefined' && Joomla.getOptions
+            ? Joomla.getOptions('com_j2commerce.language')
+            : null;
+        return lang ? `&lang=${encodeURIComponent(lang)}` : '';
+    },
+
+    /**
      * Whether this script resolves the selected variant for a product type. The list comes from
      * ProductTypeHelper (capability client_variant) so plugin-added types are included.
      * @param {string} productType
@@ -595,7 +607,7 @@ const J2Commerce = {
         }
 
         const params = this.buildParams(values);
-        const url = `${this.baseUrl}index.php?option=com_j2commerce&view=product&task=product.update&po_id=${poId}&pov_id=${povId}&product_id=${productId}`;
+        const url = `${this.baseUrl}index.php?option=com_j2commerce&view=product&task=product.update&po_id=${poId}&pov_id=${povId}&product_id=${productId}${this.getLanguageParam()}`;
 
         try {
             const response = await fetch(`${url}&${params.toString()}`, {
@@ -999,7 +1011,7 @@ const J2Commerce = {
 
         const params = this.buildParams(values);
         if (!this.baseUrl) this.baseUrl = this.getBaseUrl();
-        const url = `${this.baseUrl}index.php?option=com_j2commerce&view=product&task=product.update`;
+        const url = `${this.baseUrl}index.php?option=com_j2commerce&view=product&task=product.update${this.getLanguageParam()}`;
 
         try {
             const response = await fetch(`${url}&${params.toString()}`, {

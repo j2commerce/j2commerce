@@ -25,7 +25,9 @@ use Joomla\CMS\Language\Language;
 use Joomla\CMS\Language\LanguageFactoryInterface;
 use Joomla\CMS\Language\LanguageHelper;
 use Joomla\CMS\Language\Multilanguage;
+use Joomla\CMS\Language\Text;
 use Joomla\CMS\MVC\Controller\BaseController;
+use Joomla\CMS\Uri\Uri;
 
 class ProductController extends BaseController
 {
@@ -40,7 +42,7 @@ class ProductController extends BaseController
 
         // A product the visitor may not see reports as missing, never as forbidden.
         if (!$productId || !ProductVisibilityHelper::isViewable($productId)) {
-            echo json_encode(['error' => 'Product not found']);
+            echo json_encode(['error' => Text::_('COM_J2COMMERCE_ERROR_PRODUCT_NOT_FOUND')]);
             $app->close();
             return;
         }
@@ -48,7 +50,7 @@ class ProductController extends BaseController
         $product = ProductHelper::getFullProduct($productId);
 
         if (!$product) {
-            echo json_encode(['error' => 'Product not found']);
+            echo json_encode(['error' => Text::_('COM_J2COMMERCE_ERROR_PRODUCT_NOT_FOUND')]);
             $app->close();
             return;
         }
@@ -72,13 +74,15 @@ class ProductController extends BaseController
     }
 
     /**
-     * This endpoint is called by plain index.php AJAX requests that carry no SEF
-     * language segment, so the language filter resolves them to the site's
-     * default language rather than the one the visitor is actually browsing in.
-     * The calling page's own URL — its "return" field, or the Referer header
-     * when that's absent — still carries that segment, so use it to switch the
-     * active language before any Text:: string is produced. This never touches
-     * the request's own URL, so it cannot trigger the SEF router's redirect logic.
+     * Core scripts send "lang" with this AJAX request, which the language filter
+     * resolves itself. Other callers (third-party or cached older scripts) send
+     * none, so the language filter can resolve them to the site's default
+     * language rather than the one the visitor is actually browsing in.
+     * For those, the calling page's own URL — its "return" field, or the Referer
+     * header when that's absent — normally carries the language, as a path segment
+     * or a "lang" parameter, so use it to switch the active language before any
+     * Text:: string is produced. This never touches the request's own URL, so it
+     * cannot trigger the SEF router's redirect logic.
      */
     private static function matchLanguageToReferer(CMSApplicationInterface $app): void
     {
@@ -89,26 +93,72 @@ class ProductController extends BaseController
         $return = (string) $app->getInput()->get('return', '', 'base64');
         $url    = $return !== '' ? (string) base64_decode($return) : $app->getInput()->server->getString('HTTP_REFERER', '');
 
-        $path    = trim((string) parse_url($url, PHP_URL_PATH), '/');
-        $segment = strtolower(strtok($path, '/') ?: '');
+        // A "lang" query parameter is how the language travels with SEF off, and wins over the path with SEF on.
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+        $segment = \is_string($query['lang'] ?? null) ? $query['lang'] : '';
 
         if ($segment === '') {
+            // The language segment follows the site's subfolder (if any), and index.php when URL rewriting is off.
+            $path     = (string) parse_url($url, PHP_URL_PATH);
+            $basePath = Uri::root(true) . '/';
+
+            // The appended slash also matches the bare subfolder URL.
+            if (str_starts_with($path . '/', $basePath)) {
+                $path = substr($path, \strlen($basePath));
+            }
+
+            $path    = (string) preg_replace('#^index\.php(/|$)#', '', ltrim($path, '/'));
+            $segment = strtok($path, '/') ?: '';
+        }
+
+        // Usually the URL code ("fr"), but "lang" may also hold the full tag ("fr-FR").
+        $match = LanguageHelper::getLanguages('sef')[strtolower($segment)]
+            ?? LanguageHelper::getLanguages('lang_code')[$segment]
+            ?? null;
+
+        if ($match === null) {
             return;
         }
 
-        $languages = LanguageHelper::getLanguages('sef');
-
-        if (empty($languages[$segment])) {
-            return;
-        }
-
-        $tag = $languages[$segment]->lang_code;
+        $tag = $match->lang_code;
 
         if ($tag === $app->getLanguage()->getTag()) {
             return;
         }
 
-        $app->loadLanguage(Factory::getContainer()->get(LanguageFactoryInterface::class)->createLanguage($tag));
-        $app->getLanguage()->load('com_j2commerce', JPATH_SITE);
+        $language = Factory::getContainer()->get(LanguageFactoryInterface::class)
+            ->createLanguage($tag, (bool) $app->get('debug_lang'));
+
+        $folders = [];
+
+        foreach ($app->getLanguage()->getPaths() as $extension => $files) {
+            [$type, $group, $element] = array_pad(explode('_', $extension, 3), 3, '');
+
+            // A component or plugin may hold this language only in its own folder, which is not
+            // among the loaded files when the global folder satisfied the first load.
+            $own = match ($type) {
+                'com'   => [JPATH_SITE . '/components/' . $extension],
+                'plg'   => [JPATH_PLUGINS . '/' . $group . '/' . $element],
+                default => [],
+            };
+
+            // Each loaded file sits three levels below its base folder. Later folders win.
+            $folders[$extension] = [...$own, ...array_map(static fn (string $file): string => \dirname($file, 3), array_keys($files))];
+        }
+
+        // All the en-GB fallbacks go first, so one folder's English cannot overwrite another's translation.
+        $tags = $app->get('debug_lang') ? [$tag] : ['en-GB', $tag];
+
+        foreach ($tags as $loadTag) {
+            foreach ($folders as $extension => $bases) {
+                foreach ($bases as $base) {
+                    $language->load($extension, $base, $loadTag);
+                }
+            }
+        }
+
+        // Text:: reads Factory::$language, not the application's language object.
+        Factory::$language = $language;
+        $app->loadLanguage($language);
     }
 }
