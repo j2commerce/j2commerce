@@ -71,6 +71,7 @@ class JsonapiView extends J2CommerceJsonapiView
         'quantity',
         'main_image',
         'created_on',
+        'modified_on',
     ];
 
     protected $relationship = [

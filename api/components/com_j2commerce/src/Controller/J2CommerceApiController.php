@@ -18,8 +18,10 @@ use J2Commerce\Component\J2commerce\Administrator\Exception\UserFacingException;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use Joomla\CMS\Access\Exception\NotAllowed;
 use Joomla\CMS\Component\ComponentHelper;
+use Joomla\CMS\Language\Text;
 use Joomla\CMS\MVC\Controller\ApiController;
 use Joomla\CMS\MVC\Controller\Exception\Save;
+use Tobscure\JsonApi\Exception\InvalidParameterException;
 
 /**
  * Base API controller for J2Commerce.
@@ -159,6 +161,28 @@ abstract class J2CommerceApiController extends ApiController
 
         $page['limit'] = min(max((int) $page['limit'], 1), self::MAX_PAGE_SIZE);
         $this->input->set('page', $page);
+    }
+
+    /**
+     * filter[modified_since] as sent, or null when the request does not carry it. The value is a
+     * UTC datetime compared with modified_on as stored, so it is taken as written, never shifted.
+     *
+     * @throws InvalidParameterException  400 unless the value is a real `Y-m-d H:i:s` datetime.
+     */
+    protected function modifiedSince(array $filter): ?string
+    {
+        if (!\array_key_exists('modified_since', $filter)) {
+            return null;
+        }
+
+        $value = $filter['modified_since'];
+        $date  = \is_string($value) ? \DateTimeImmutable::createFromFormat('!Y-m-d H:i:s', $value, new \DateTimeZone('UTC')) : false;
+
+        if ($date === false || $date->format('Y-m-d H:i:s') !== $value) {
+            throw new InvalidParameterException(Text::_('COM_J2COMMERCE_API_MODIFIED_SINCE_INVALID'), 400, null, 'filter[modified_since]');
+        }
+
+        return $value;
     }
 
     /**

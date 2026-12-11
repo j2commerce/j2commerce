@@ -24,10 +24,14 @@ use J2Commerce\Component\J2commerce\Administrator\Service\ProductOptionService;
 use J2Commerce\Component\J2commerce\Administrator\Service\ProductService;
 use J2Commerce\Component\J2commerce\Administrator\Service\VariantMatrixService;
 use J2Commerce\Component\J2commerce\Administrator\Table\ProductimageTable;
+use Joomla\CMS\Access\Exception\NotAllowed;
 use Joomla\CMS\Application\CMSApplicationInterface;
 use Joomla\CMS\Factory;
+use Joomla\CMS\Helper\TagsHelper;
+use Joomla\CMS\Language\Text;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Controller\Exception\ResourceNotFound;
+use Joomla\CMS\MVC\Model\AdminModel;
 use Joomla\CMS\Plugin\PluginHelper;
 use Joomla\Component\Fields\Administrator\Helper\FieldsHelper;
 use Joomla\Database\ParameterType;
@@ -233,12 +237,16 @@ class ProductModel extends AdminProductModel
             $allowed = array_values(array_diff($allowed, ['price', 'sku', 'upc', 'quantity']));
         }
 
-        $this->assertKnownKeys($posted, array_merge($allowed, ['product_type']), $handler ? '' : \sprintf(' (%s has no API handler; only product columns and images can be patched)', $type));
+        $this->assertKnownKeys($posted, array_merge($allowed, ['product_type', 'product_name']), $handler ? '' : \sprintf(' (%s has no API handler; only product columns and images can be patched)', $type));
 
+        $rename  = $this->postedRename($posted, $stored);
         $payload = $this->payload($type, $pk, $posted, $merged, $stored, $allowed);
         $handler?->apiValidatePatch($pk, $payload);
 
         $save = $this->saveInput($pk, $type, $stored, $data, $posted);
+
+        // The name is the article's title, not a product column: it must not reach the product table bind.
+        unset($save['product_name']);
 
         $this->inTransaction(function () use ($save, $pk, $payload, $handler): void {
             if (!parent::save($save)) {
@@ -250,9 +258,105 @@ class ProductModel extends AdminProductModel
             $this->assertMasterStored($pk, $payload);
         }, 'updated');
 
+        // After the commit, not inside the transaction: storing an article rewrites its asset under
+        // LOCK TABLES, which commits whatever transaction is open. A product save that failed has
+        // thrown by now, so it never renames; the article save re-indexes the product on its own.
+        // Accepted case: a rename that fails here answers 500 with the product changes already stored.
+        if ($rename !== null) {
+            $this->renameArticle(...$rename);
+        }
+
         $this->cleanCache('com_j2commerce');
 
         return true;
+    }
+
+    /**
+     * The rename a `product_name` in the body asks for, as renameArticle()'s arguments, or null when
+     * the body does not name it or names the title the article already has. A product's name is its
+     * source article's title.
+     *
+     * @return array{0: AdminModel, 1: int, 2: int, 3: string}|null  Article model, article id, catid, new title.
+     *
+     * @throws ProductApiException  400 for an unusable name, 422 when the product has no com_content
+     *                              article, 409 while another user has the article checked out.
+     * @throws NotAllowed           403 without core.edit on the article.
+     */
+    private function postedRename(array $posted, object $stored): ?array
+    {
+        if (!\array_key_exists('product_name', $posted)) {
+            return null;
+        }
+
+        $name  = $posted['product_name'];
+        $title = \is_string($name) && mb_check_encoding($name, 'UTF-8') ? trim(strip_tags($name)) : '';
+
+        if ($title === '' || mb_strlen($title) > self::TEXT_MAX_LENGTH) {
+            throw ProductApiException::single(400, '/product_name', Text::sprintf('COM_J2COMMERCE_API_PRODUCT_NAME_INVALID', self::TEXT_MAX_LENGTH));
+        }
+
+        $articleId = (int) $stored->product_source_id;
+        $model     = $this->articleModel();
+        $article   = $model->getTable();
+
+        if ((string) $stored->product_source !== 'com_content' || $articleId <= 0 || !$article->load($articleId)) {
+            throw ProductApiException::single(422, '/product_name', Text::_('COM_J2COMMERCE_API_PRODUCT_NAME_NO_ARTICLE'));
+        }
+
+        $user = $this->getCurrentUser();
+
+        if (!$user->authorise('core.edit', 'com_content.article.' . $articleId)) {
+            throw new NotAllowed('JLIB_APPLICATION_ERROR_EDIT_NOT_PERMITTED', 403);
+        }
+
+        if ((int) $article->checked_out > 0 && (int) $article->checked_out !== (int) $user->id) {
+            throw ProductApiException::single(409, '/product_name', Text::sprintf('COM_J2COMMERCE_API_PRODUCT_NAME_CHECKED_OUT', $articleId));
+        }
+
+        return (string) $article->title === $title ? null : [$model, $articleId, (int) $article->catid, $title];
+    }
+
+    /**
+     * Through com_content's own ArticleModel, so the article's version history, asset title and
+     * content plugins (search index included) follow the new title; only the title changes.
+     *
+     * @throws ProductApiException  500 with a generic message; the model's reason is logged.
+     */
+    private function renameArticle(AdminModel $model, int $articleId, int $catid, string $title): void
+    {
+        $saved = false;
+
+        try {
+            // The article's own tags go back in: a save without `tags` reads to the taggable behaviour as "all tags removed".
+            $tags  = array_values(array_filter(explode(',', (string) (new TagsHelper())->getTagIds($articleId, 'com_content.article'))));
+            $saved = $model->save(['id' => $articleId, 'title' => $title, 'catid' => $catid, 'tags' => $tags]);
+            $error = (string) $model->getError();
+
+            if (!$saved && $error === '') {
+                $error = implode('; ', array_map('strval', $model->getErrors())) ?: 'save() returned false';
+            }
+        } catch (\Throwable $e) {
+            $error = $e->getMessage();
+        }
+
+        if (!$saved) {
+            Log::add(\sprintf('API product rename, article %d: %s', $articleId, $error), Log::ERROR, 'com_j2commerce');
+
+            throw ProductApiException::single(500, '/product_name', Text::_('COM_J2COMMERCE_API_PRODUCT_NAME_NOT_UPDATED'));
+        }
+    }
+
+    private function articleModel(): AdminModel
+    {
+        $model = Factory::getApplication()->bootComponent('com_content')
+            ->getMVCFactory()
+            ->createModel('Article', 'Administrator', ['ignore_request' => true]);
+
+        if (!$model instanceof AdminModel) {
+            throw new \RuntimeException('com_content Article model is not available.');
+        }
+
+        return $model;
     }
 
     /**

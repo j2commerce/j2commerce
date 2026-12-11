@@ -26,6 +26,16 @@ class OrdersController extends J2CommerceApiController
 
     protected string $writeAction = 'j2commerce.editorders';
 
+    public function getModel($name = '', $prefix = '', $config = [])
+    {
+        // The list reads through the API-layer OrdersModel (one row per order, modified_since).
+        if (strtolower((string) $name) === 'orders') {
+            $prefix = 'Api';
+        }
+
+        return parent::getModel($name, $prefix, $config);
+    }
+
     public function displayList()
     {
         // A list read here returns the same rows the administrator export does, so it answers
@@ -59,6 +69,10 @@ class OrdersController extends J2CommerceApiController
 
         if (\array_key_exists('payment_type', $apiFilterInfo)) {
             $this->modelState->set('filter.payment_type', $filter->clean($apiFilterInfo['payment_type'], 'STRING'));
+        }
+
+        if (($modifiedSince = $this->modifiedSince($apiFilterInfo)) !== null) {
+            $this->modelState->set('filter.modified_since', $modifiedSince);
         }
 
         $apiListInfo = $this->input->get('list', [], 'array');

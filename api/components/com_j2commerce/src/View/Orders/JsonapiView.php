@@ -64,10 +64,13 @@ class JsonapiView extends J2CommerceJsonapiView
         'orderstatus_name',
         'order_total',
         'orderpayment_type',
+        'transaction_status',
         'currency_code',
         'billing_first_name',
         'billing_last_name',
+        'billing_country_name',
         'created_on',
+        'modified_on',
     ];
 
     protected $relationship = [
@@ -86,6 +89,9 @@ class JsonapiView extends J2CommerceJsonapiView
         }
 
         $item->order_state = $item->orderstatus_name ?? '';
+
+        // Null on a list row whose order has no orderinfo row; the attribute is always a string.
+        $item->billing_country_name = (string) ($item->billing_country_name ?? '');
 
         return $item;
     }
