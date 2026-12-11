@@ -25,6 +25,7 @@ use Joomla\CMS\Language\Language;
 use Joomla\CMS\Language\LanguageFactoryInterface;
 use Joomla\CMS\Language\LanguageHelper;
 use Joomla\CMS\Language\Multilanguage;
+use Joomla\CMS\Language\Text;
 use Joomla\CMS\MVC\Controller\BaseController;
 use Joomla\CMS\Uri\Uri;
 
@@ -41,7 +42,7 @@ class ProductController extends BaseController
 
         // A product the visitor may not see reports as missing, never as forbidden.
         if (!$productId || !ProductVisibilityHelper::isViewable($productId)) {
-            echo json_encode(['error' => 'Product not found']);
+            echo json_encode(['error' => Text::_('COM_J2COMMERCE_ERROR_PRODUCT_NOT_FOUND')]);
             $app->close();
             return;
         }
@@ -49,7 +50,7 @@ class ProductController extends BaseController
         $product = ProductHelper::getFullProduct($productId);
 
         if (!$product) {
-            echo json_encode(['error' => 'Product not found']);
+            echo json_encode(['error' => Text::_('COM_J2COMMERCE_ERROR_PRODUCT_NOT_FOUND')]);
             $app->close();
             return;
         }
@@ -73,13 +74,14 @@ class ProductController extends BaseController
     }
 
     /**
-     * This endpoint is called by plain index.php AJAX requests that carry no
-     * language, so the language filter can resolve them to the site's default
+     * Core scripts send "lang" with this AJAX request, which the language filter
+     * resolves itself. Other callers (third-party or cached older scripts) send
+     * none, so the language filter can resolve them to the site's default
      * language rather than the one the visitor is actually browsing in.
-     * The calling page's own URL — its "return" field, or the Referer header
-     * when that's absent — normally carries it, as a path segment or a "lang"
-     * parameter, so use it to switch the active language before any Text::
-     * string is produced. This never touches the request's own URL, so it
+     * For those, the calling page's own URL — its "return" field, or the Referer
+     * header when that's absent — normally carries the language, as a path segment
+     * or a "lang" parameter, so use it to switch the active language before any
+     * Text:: string is produced. This never touches the request's own URL, so it
      * cannot trigger the SEF router's redirect logic.
      */
     private static function matchLanguageToReferer(CMSApplicationInterface $app): void
