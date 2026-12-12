@@ -257,7 +257,8 @@ class OrdersModel extends ListModel
         $query->join(
             'LEFT',
             $db->quoteName('#__j2commerce_orderinfos', 'oi') .
-            ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('oi.order_id')
+            ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('oi.order_id') .
+            $this->firstRowOn('oi', '#__j2commerce_orderinfos', 'j2commerce_orderinfo_id')
         );
 
         // Join order discounts for coupon info
@@ -266,7 +267,8 @@ class OrdersModel extends ListModel
             'LEFT',
             $db->quoteName('#__j2commerce_orderdiscounts', 'od') .
             ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('od.order_id') .
-            ' AND ' . $db->quoteName('od.discount_type') . ' = ' . $db->quote('coupon')
+            ' AND ' . $db->quoteName('od.discount_type') . ' = ' . $db->quote('coupon') .
+            $this->firstRowOn('od', '#__j2commerce_orderdiscounts', 'j2commerce_orderdiscount_id', 'coupon')
         );
 
         // Counts of attached customer uploads per order, split by attribute_type for icon indicators
@@ -288,7 +290,8 @@ class OrdersModel extends ListModel
         $query->join(
             'LEFT',
             $db->quoteName('#__j2commerce_ordershippings', 'osh') .
-            ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('osh.order_id')
+            ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('osh.order_id') .
+            $this->firstRowOn('osh', '#__j2commerce_ordershippings', 'j2commerce_ordershipping_id')
         );
 
         // Join extensions for payment plugin display name
@@ -610,7 +613,8 @@ class OrdersModel extends ListModel
         $query->join(
             'LEFT',
             $db->quoteName('#__j2commerce_orderinfos', 'oi') .
-            ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('oi.order_id')
+            ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('oi.order_id') .
+            $this->firstRowOn('oi', '#__j2commerce_orderinfos', 'j2commerce_orderinfo_id')
         );
 
         // The search predicate matches the status name, so this join is required too.
@@ -688,7 +692,8 @@ class OrdersModel extends ListModel
         $query->join(
             'LEFT',
             $db->quoteName('#__j2commerce_orderinfos', 'oi') .
-            ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('oi.order_id')
+            ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('oi.order_id') .
+            $this->firstRowOn('oi', '#__j2commerce_orderinfos', 'j2commerce_orderinfo_id')
         );
 
         // The search predicate matches the status name, so this join is required too.
@@ -815,14 +820,16 @@ class OrdersModel extends ListModel
         $query->join(
             'LEFT',
             $db->quoteName('#__j2commerce_orderinfos', 'oi') .
-            ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('oi.order_id')
+            ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('oi.order_id') .
+            $this->firstRowOn('oi', '#__j2commerce_orderinfos', 'j2commerce_orderinfo_id')
         );
 
         $query->join(
             'LEFT',
             $db->quoteName('#__j2commerce_orderdiscounts', 'od') .
             ' ON ' . $db->quoteName('a.order_id') . ' = ' . $db->quoteName('od.order_id') .
-            ' AND ' . $db->quoteName('od.discount_type') . ' = ' . $db->quote('coupon')
+            ' AND ' . $db->quoteName('od.discount_type') . ' = ' . $db->quote('coupon') .
+            $this->firstRowOn('od', '#__j2commerce_orderdiscounts', 'j2commerce_orderdiscount_id', 'coupon')
         );
 
         $query->join(
@@ -1001,5 +1008,20 @@ class OrdersModel extends ListModel
             ->whereIn($db->quoteName('order_state_id'), $pendingStates);
 
         return (int) $db->setQuery($query)->loadResult();
+    }
+
+    /** Join guard for a child table whose order_id is not unique: keeps only the lowest-id row per order. */
+    private function firstRowOn(string $alias, string $table, string $key, string $discountType = ''): string
+    {
+        $db  = $this->getDatabase();
+        $sql = ' AND ' . $db->quoteName($alias . '.' . $key) . ' = (SELECT MIN(' . $db->quoteName($alias . '_first.' . $key) . ')'
+            . ' FROM ' . $db->quoteName($table, $alias . '_first')
+            . ' WHERE ' . $db->quoteName($alias . '_first.order_id') . ' = ' . $db->quoteName('a.order_id');
+
+        if ($discountType !== '') {
+            $sql .= ' AND ' . $db->quoteName($alias . '_first.discount_type') . ' = ' . $db->quote($discountType);
+        }
+
+        return $sql . ')';
     }
 }
