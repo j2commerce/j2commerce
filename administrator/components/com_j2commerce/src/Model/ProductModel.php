@@ -16,6 +16,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Model;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ProductHelper;
+use Joomla\CMS\Application\ApplicationHelper;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\Form;
@@ -223,12 +224,14 @@ class ProductModel extends AdminModel
      * worse outcome than no product row at all.
      *
      * @param   integer  $productId  The product to copy.
+     * @param   string   $title      Title for the new article; empty = the source title, incremented.
+     * @param   string   $alias      Alias for the new article; empty = derived from the title.
      *
      * @return  integer|false  The new product id, or false with getError() set.
      *
      * @since   6.6.2
      */
-    public function duplicateProduct(int $productId): int|false
+    public function duplicateProduct(int $productId, string $title = '', string $alias = ''): int|false
     {
         $db      = $this->getDatabase();
         $product = $this->getTable();
@@ -246,7 +249,7 @@ class ProductModel extends AdminModel
         // transaction is open when it sees that — so a later rollback would leave the article
         // behind. It is unwound by hand in failDuplicate() instead.
         try {
-            $articleId = $this->duplicateSourceArticle((int) $product->product_source_id);
+            $articleId = $this->duplicateSourceArticle((int) $product->product_source_id, $title, $alias);
         } catch (\Throwable $e) {
             return $this->failDuplicate($e, 0);
         }
@@ -366,7 +369,7 @@ class ProductModel extends AdminModel
      *
      * @since   6.6.2
      */
-    private function duplicateSourceArticle(int $articleId): int
+    private function duplicateSourceArticle(int $articleId, string $title = '', string $alias = ''): int
     {
         $articleModel = $this->getArticleModel();
 
@@ -388,11 +391,9 @@ class ProductModel extends AdminModel
             unset($data[$key]);
         }
 
-        [$data['title'], $data['alias']] = $this->generateArticleTitle(
-            (int) $item->catid,
-            (string) $item->alias,
-            (string) $item->title
-        );
+        [$data['title'], $data['alias']] = $title === '' && $alias === ''
+            ? $this->generateArticleTitle((int) $item->catid, (string) $item->alias, (string) $item->title)
+            : $this->namedArticleTitle((int) $item->catid, $title !== '' ? $title : StringHelper::increment((string) $item->title), $alias);
 
         // Two live listings carrying identical content is never what pressing Duplicate asked for.
         $data['state'] = 0;
@@ -476,6 +477,160 @@ class ProductModel extends AdminModel
         } while ((int) $db->setQuery($query)->loadResult() > 0);
 
         return [$title, $alias];
+    }
+
+    /**
+     * A caller-chosen title is kept as given; only its alias is incremented until it is free in
+     * the category, the way com_content's own save keeps aliases unique.
+     *
+     * @since   6.7.0
+     */
+    private function namedArticleTitle(int $catid, string $title, string $alias): array
+    {
+        $db    = $this->getDatabase();
+        $alias = ApplicationHelper::stringURLSafe($alias !== '' ? $alias : $title);
+
+        if (trim(str_replace('-', '', $alias)) === '') {
+            $alias = Factory::getDate()->format('Y-m-d-H-i-s');
+        }
+
+        while (true) {
+            $query = $db->getQuery(true)
+                ->select('COUNT(*)')
+                ->from($db->quoteName('#__content'))
+                ->where($db->quoteName('alias') . ' = :alias')
+                ->where($db->quoteName('catid') . ' = :catid')
+                ->bind(':alias', $alias)
+                ->bind(':catid', $catid, ParameterType::INTEGER);
+
+            if ((int) $db->setQuery($query)->loadResult() === 0) {
+                return [$title, $alias];
+            }
+
+            $alias = StringHelper::increment($alias, 'dash');
+        }
+    }
+
+    /**
+     * Change a product's type in place, keeping the product, its article and its master variant.
+     *
+     * A ChangeProductType listener may take the change over (Kit Builder converts in place); its
+     * result is returned as is and nothing below runs. Otherwise the options, option values and
+     * non-master variants the old type owned are removed and the type is set, in one transaction.
+     *
+     * @return  array{success: bool, message: string, handled: bool}
+     *
+     * @since   6.7.0
+     */
+    public function changeProductType(int $productId, string $newType): array
+    {
+        $result  = fn (bool $success, string $key, bool $handled = false): array => ['success' => $success, 'message' => Text::_($key), 'handled' => $handled];
+        $product = $this->getTable();
+
+        if ($productId <= 0 || !$product->load($productId)) {
+            return $result(false, 'COM_J2COMMERCE_ERROR_PRODUCT_NOT_FOUND');
+        }
+
+        if (!preg_match('/^[a-z0-9_]+$/', $newType)) {
+            return $result(false, 'COM_J2COMMERCE_ERROR_CHANGE_PRODUCT_TYPE');
+        }
+
+        if ((string) $product->product_type === $newType) {
+            return $result(true, 'COM_J2COMMERCE_PRODUCT_TYPE_UNCHANGED');
+        }
+
+        // eventWithArray() returns the list of per-plugin results; a listener that took the change
+        // over answers with a 'success' key, either top level (setEventResult) or in its own entry.
+        $responses = J2CommerceHelper::plugin()->eventWithArray('ChangeProductType', [$productId, $newType]);
+
+        foreach (isset($responses['success']) ? [$responses] : $responses as $response) {
+            if (\is_array($response) && isset($response['success'])) {
+                return [
+                    'success' => (bool) $response['success'],
+                    'message' => (string) ($response['message'] ?? ''),
+                    'handled' => true,
+                ];
+            }
+        }
+
+        $db = $this->getDatabase();
+        $db->transactionStart();
+
+        try {
+            $query = $db->getQuery(true)
+                ->select($db->quoteName('j2commerce_variant_id'))
+                ->from($db->quoteName('#__j2commerce_variants'))
+                ->where($db->quoteName('product_id') . ' = :productId')
+                ->where($db->quoteName('is_master') . ' = 0')
+                ->bind(':productId', $productId, ParameterType::INTEGER);
+            $variantIds = array_map('intval', $db->setQuery($query)->loadColumn());
+
+            if ($variantIds !== []) {
+                foreach (['#__j2commerce_product_variant_optionvalues', '#__j2commerce_productquantities', '#__j2commerce_product_prices'] as $table) {
+                    $db->setQuery(
+                        $db->getQuery(true)
+                            ->delete($db->quoteName($table))
+                            ->whereIn($db->quoteName('variant_id'), $variantIds)
+                    )->execute();
+                }
+            }
+
+            $query = $db->getQuery(true)
+                ->select($db->quoteName('j2commerce_productoption_id'))
+                ->from($db->quoteName('#__j2commerce_product_options'))
+                ->where($db->quoteName('product_id') . ' = :productId')
+                ->bind(':productId', $productId, ParameterType::INTEGER);
+            $optionIds = array_map('intval', $db->setQuery($query)->loadColumn());
+
+            if ($optionIds !== []) {
+                $db->setQuery(
+                    $db->getQuery(true)
+                        ->delete($db->quoteName('#__j2commerce_product_optionvalues'))
+                        ->whereIn($db->quoteName('productoption_id'), $optionIds)
+                )->execute();
+            }
+
+            // Cart lines carry the old variants and option selections, and the price index the old variant range.
+            $productTables = [
+                '#__j2commerce_cartitems'          => false,
+                '#__j2commerce_productprice_index' => false,
+                '#__j2commerce_product_options'    => false,
+                '#__j2commerce_variants'           => true,
+            ];
+
+            foreach ($productTables as $table => $nonMasterOnly) {
+                $query = $db->getQuery(true)
+                    ->delete($db->quoteName($table))
+                    ->where($db->quoteName('product_id') . ' = :productId')
+                    ->bind(':productId', $productId, ParameterType::INTEGER);
+
+                if ($nonMasterOnly) {
+                    $query->where($db->quoteName('is_master') . ' = 0');
+                }
+
+                $db->setQuery($query)->execute();
+            }
+
+            $query = $db->getQuery(true)
+                ->update($db->quoteName('#__j2commerce_products'))
+                ->set($db->quoteName('product_type') . ' = :newType')
+                ->set($db->quoteName('has_options') . ' = 0')
+                ->where($db->quoteName('j2commerce_product_id') . ' = :productId')
+                ->bind(':newType', $newType)
+                ->bind(':productId', $productId, ParameterType::INTEGER);
+            $db->setQuery($query)->execute();
+
+            $db->transactionCommit();
+        } catch (\Throwable $e) {
+            $db->transactionRollback();
+            Log::add('changeProductType failed for product ' . $productId . ': ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
+
+            return $result(false, 'COM_J2COMMERCE_ERR_GENERIC');
+        }
+
+        $this->cleanCache();
+
+        return $result(true, 'COM_J2COMMERCE_PRODUCT_TYPE_CHANGED_SUCCESS');
     }
 
     /**

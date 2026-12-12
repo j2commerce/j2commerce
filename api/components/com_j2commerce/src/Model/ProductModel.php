@@ -25,8 +25,10 @@ use J2Commerce\Component\J2commerce\Administrator\Service\ProductService;
 use J2Commerce\Component\J2commerce\Administrator\Service\VariantMatrixService;
 use J2Commerce\Component\J2commerce\Administrator\Table\ProductimageTable;
 use Joomla\CMS\Access\Exception\NotAllowed;
+use Joomla\CMS\Application\ApplicationHelper;
 use Joomla\CMS\Application\CMSApplicationInterface;
 use Joomla\CMS\Factory;
+use Joomla\CMS\Form\Form;
 use Joomla\CMS\Helper\TagsHelper;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Log\Log;
@@ -144,6 +146,138 @@ class ProductModel extends AdminProductModel
         $this->cleanCache('com_j2commerce');
     }
 
+    /**
+     * POST products/:id/duplicate, through the admin Duplicate: the same com_content checks on the
+     * destination category and the source article, then duplicateProduct(). The copy starts disabled
+     * on an unpublished article.
+     *
+     * @param  array<string, mixed>  $body  Optional `title` and `alias` for the new article.
+     *
+     * @throws ProductApiException  400 for an unusable title/alias, 409 for a taken alias, 422 without
+     *                              a com_content article, 500 when the copy fails (logged).
+     * @throws NotAllowed           403 without core.create on the category or edit on the article.
+     */
+    public function duplicateFromApi(int $pk, array $body): int
+    {
+        $this->assertKnownKeys($body, ['title', 'alias']);
+
+        $stored = $this->getTable();
+
+        if (!$stored->load($pk)) {
+            throw new ResourceNotFound(\sprintf('Product %d does not exist.', $pk), 404);
+        }
+
+        $articleId = (int) $stored->product_source_id;
+        $article   = $this->articleModel()->getTable();
+
+        if ((string) $stored->product_source !== 'com_content' || $articleId <= 0 || !$article->load($articleId)) {
+            throw ProductApiException::single(422, '/', 'Only a product built on a Joomla article can be duplicated.');
+        }
+
+        $user  = $this->getCurrentUser();
+        $catid = (int) $article->catid;
+        $asset = 'com_content.article.' . $articleId;
+
+        if (!$user->authorise('core.create', 'com_content.category.' . $catid)) {
+            throw new NotAllowed('JERROR_CORE_CREATE_NOT_PERMITTED', 403);
+        }
+
+        // Copying an article reads its body: core.edit on it, or core.edit.own as its author, as the admin Duplicate asks.
+        if (!$user->authorise('core.edit', $asset) && !($user->authorise('core.edit.own', $asset) && (int) $article->created_by === (int) $user->id)) {
+            throw new NotAllowed('JLIB_APPLICATION_ERROR_EDIT_NOT_PERMITTED', 403);
+        }
+
+        $title = $this->optionalText($body, 'title');
+        $alias = $this->optionalText($body, 'alias');
+
+        if ($alias !== '') {
+            $alias = ApplicationHelper::stringURLSafe($alias);
+
+            if (trim(str_replace('-', '', $alias)) === '') {
+                throw ProductApiException::single(400, '/alias', 'must contain at least one letter or digit.');
+            }
+
+            if ($this->articleAliasTaken($catid, $alias)) {
+                throw ProductApiException::single(409, '/alias', \sprintf('%s is already used by another article in this category.', $alias));
+            }
+        }
+
+        // ArticleModel::save() loads the article form from JPATH_BASE, which is api/ in this application.
+        Form::addFormPath(JPATH_ADMINISTRATOR . '/components/com_content/forms');
+
+        $newId = $this->duplicateProduct($pk, $title, $alias);
+
+        if ($newId === false) {
+            throw ProductApiException::single(500, '/', 'The product could not be duplicated.');
+        }
+
+        return $newId;
+    }
+
+    /**
+     * POST products/:id/type, through the admin Change Product Type. Both the current and the new
+     * type need an API handler, so the API never converts a product it cannot read back or edit.
+     *
+     * @throws ProductApiException  400 for a missing or unhandled type, 409 when a listener refused
+     *                              the change, 500 when the change fails (logged).
+     */
+    public function changeTypeFromApi(int $pk, mixed $type): void
+    {
+        if (!\is_string($type) || $type === '') {
+            throw ProductApiException::single(400, '/product_type', \sprintf('is required. Types the API handles: %s.', implode(', ', $this->productService()->creatableTypes())));
+        }
+
+        $stored = $this->getTable();
+
+        if (!$stored->load($pk)) {
+            throw new ResourceNotFound(\sprintf('Product %d does not exist.', $pk), 404);
+        }
+
+        if ((string) $stored->product_type === $type) {
+            return;
+        }
+
+        $this->requireHandler((string) $stored->product_type, 'changed');
+        $this->requireHandler($type, 'set');
+
+        $result = $this->changeProductType($pk, $type);
+
+        if (!$result['success']) {
+            throw ProductApiException::single($result['handled'] ? 409 : 500, '/product_type', $result['message'] !== '' ? $result['message'] : 'The product type could not be changed.');
+        }
+    }
+
+    /** @param array<string, mixed> $body */
+    private function optionalText(array $body, string $key): string
+    {
+        if (!\array_key_exists($key, $body)) {
+            return '';
+        }
+
+        $value = $body[$key];
+        $text  = \is_string($value) && mb_check_encoding($value, 'UTF-8') ? trim(strip_tags($value)) : '';
+
+        if ($text === '' || mb_strlen($text) > self::TEXT_MAX_LENGTH) {
+            throw ProductApiException::single(400, '/' . $key, \sprintf('must be text of 1 to %d characters.', self::TEXT_MAX_LENGTH));
+        }
+
+        return $text;
+    }
+
+    private function articleAliasTaken(int $catid, string $alias): bool
+    {
+        $db    = $this->getDatabase();
+        $query = $db->getQuery(true)
+            ->select('COUNT(*)')
+            ->from($db->quoteName('#__content'))
+            ->where($db->quoteName('alias') . ' = :alias')
+            ->where($db->quoteName('catid') . ' = :catid')
+            ->bind(':alias', $alias)
+            ->bind(':catid', $catid, ParameterType::INTEGER);
+
+        return (int) $db->setQuery($query)->loadResult() > 0;
+    }
+
     private function createThroughHandler(array $posted, array $merged): bool
     {
         $type = $posted['product_type'] ?? null;
@@ -220,7 +354,7 @@ class ProductModel extends AdminProductModel
         $type = (string) $stored->product_type;
 
         if (\array_key_exists('product_type', $posted) && (!\is_scalar($posted['product_type']) || (string) $posted['product_type'] !== $type)) {
-            throw ProductApiException::single(400, '/product_type', 'cannot be changed through the API; use the admin Change Product Type.');
+            throw ProductApiException::single(400, '/product_type', 'cannot be changed through PATCH; use POST products/:id/type.');
         }
 
         $data['product_type'] = $type;

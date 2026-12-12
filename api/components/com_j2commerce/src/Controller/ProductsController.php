@@ -136,6 +136,33 @@ class ProductsController extends J2CommerceApiController
         $this->app->setHeader('status', 204);
     }
 
+    /** POST products/:id/duplicate — optional `title` and `alias`; answers 201 with the new product. */
+    public function duplicate(): void
+    {
+        $this->assertAllowed($this->readAction);
+        $this->assertAllowed($this->writeAction, 'core.create');
+
+        $newId = $this->productModel()->duplicateFromApi($this->routeInt('id'), $this->bodyObject(true));
+
+        $this->app->setHeader('status', 201);
+        $this->displayItem($newId);
+    }
+
+    /** POST products/:id/type — `{"product_type": "..."}`; answers with the product. */
+    public function changeType(): void
+    {
+        $this->assertAllowed($this->readAction);
+        $this->assertAllowed($this->writeAction, 'core.edit');
+        // Converting a type deletes the old type's options and non-master variants.
+        $this->assertAllowed($this->writeAction, 'core.delete');
+
+        $productId = $this->routeInt('id');
+
+        $this->productModel()->changeTypeFromApi($productId, $this->bodyObject()['product_type'] ?? null);
+
+        $this->displayItem($productId);
+    }
+
     private function productModel(): ProductModel
     {
         return $this->getModel('Product', 'Api', ['ignore_request' => true]);
@@ -154,9 +181,15 @@ class ProductsController extends J2CommerceApiController
     }
 
     /** @return array<string, mixed> */
-    private function bodyObject(): array
+    private function bodyObject(bool $optional = false): array
     {
-        $body = json_decode((string) $this->input->json->getRaw(), true);
+        $raw = trim((string) $this->input->json->getRaw());
+
+        if ($optional && $raw === '') {
+            return [];
+        }
+
+        $body = json_decode($raw, true);
 
         if (!\is_array($body) || ($body !== [] && array_is_list($body))) {
             throw new InvalidParameterException('The request body must be a JSON object.', 400);
