@@ -20,9 +20,7 @@ use Joomla\CMS\Language\Text;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Controller\FormController;
 use Joomla\CMS\Router\Route;
-use Joomla\Database\DatabaseInterface;
 use Joomla\Database\ParameterType;
-use Joomla\Utilities\ArrayHelper;
 
 /**
  * Product item controller class.
@@ -333,90 +331,12 @@ class ProductController extends FormController
         }
 
         if (!$productId || !$newType) {
-            $this->sendJson(['success' => false, 'message' => Text::_('COM_J2COMMERCE_INVALID_INPUT_FIELD')]);
+            $this->sendJson(['success' => false, 'message' => Text::_('COM_J2COMMERCE_ERROR_CHANGE_PRODUCT_TYPE')]);
             return;
         }
 
-        $db = Factory::getContainer()->get(DatabaseInterface::class);
+        $result = $this->getModel('Product', 'Administrator', ['ignore_request' => true])->changeProductType($productId, $newType);
 
-        try {
-            // 1. Delete everything the non-master variants own
-            $subQuery = $db->getQuery(true)
-                ->select($db->quoteName('j2commerce_variant_id'))
-                ->from($db->quoteName('#__j2commerce_variants'))
-                ->where($db->quoteName('product_id') . ' = :pid1')
-                ->where($db->quoteName('is_master') . ' = 0')
-                ->bind(':pid1', $productId, ParameterType::INTEGER);
-
-            $db->setQuery($subQuery);
-            $variantIds = $db->loadColumn();
-
-            if (!empty($variantIds)) {
-                $ids = ArrayHelper::toInteger($variantIds);
-
-                foreach ([
-                    '#__j2commerce_product_variant_optionvalues',
-                    '#__j2commerce_productquantities',
-                    '#__j2commerce_product_prices',
-                ] as $childTable) {
-                    $query = $db->getQuery(true)
-                        ->delete($db->quoteName($childTable))
-                        ->whereIn($db->quoteName('variant_id'), $ids);
-                    $db->setQuery($query);
-                    $db->execute();
-                }
-            }
-
-            // 2. Delete product_optionvalues via product_options
-            $subQuery2 = $db->getQuery(true)
-                ->select($db->quoteName('j2commerce_productoption_id'))
-                ->from($db->quoteName('#__j2commerce_product_options'))
-                ->where($db->quoteName('product_id') . ' = :pid2')
-                ->bind(':pid2', $productId, ParameterType::INTEGER);
-
-            $db->setQuery($subQuery2);
-            $optionIds = $db->loadColumn();
-
-            if (!empty($optionIds)) {
-                $query = $db->getQuery(true)
-                    ->delete($db->quoteName('#__j2commerce_product_optionvalues'))
-                    ->whereIn($db->quoteName('productoption_id'), $optionIds);
-                $db->setQuery($query);
-                $db->execute();
-            }
-
-            // 3. Delete product_options
-            $query = $db->getQuery(true)
-                ->delete($db->quoteName('#__j2commerce_product_options'))
-                ->where($db->quoteName('product_id') . ' = :pid3')
-                ->bind(':pid3', $productId, ParameterType::INTEGER);
-            $db->setQuery($query);
-            $db->execute();
-
-            // 4. Delete non-master variants
-            $query = $db->getQuery(true)
-                ->delete($db->quoteName('#__j2commerce_variants'))
-                ->where($db->quoteName('product_id') . ' = :pid4')
-                ->where($db->quoteName('is_master') . ' = 0')
-                ->bind(':pid4', $productId, ParameterType::INTEGER);
-            $db->setQuery($query);
-            $db->execute();
-
-            // 5. Update product type
-            $query = $db->getQuery(true)
-                ->update($db->quoteName('#__j2commerce_products'))
-                ->set($db->quoteName('product_type') . ' = :newType')
-                ->set($db->quoteName('has_options') . ' = 0')
-                ->where($db->quoteName('j2commerce_product_id') . ' = :pid5')
-                ->bind(':newType', $newType)
-                ->bind(':pid5', $productId, ParameterType::INTEGER);
-            $db->setQuery($query);
-            $db->execute();
-
-            $this->sendJson(['success' => true]);
-        } catch (\Throwable $e) {
-            Log::add('changeProductType failed for product ' . $productId . ': ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
-            $this->sendJson(['success' => false, 'message' => Text::_('COM_J2COMMERCE_ERR_GENERIC')]);
-        }
+        $this->sendJson(['success' => $result['success'], 'message' => $result['message']]);
     }
 }

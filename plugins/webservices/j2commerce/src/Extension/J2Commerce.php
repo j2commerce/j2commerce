@@ -117,6 +117,10 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
             new Route(['PATCH'], 'v1/j2commerce/products/:id/variants/:vid', 'products.updateVariant', ['id' => '\d+', 'vid' => '\d+'], $private),
             new Route(['DELETE'], 'v1/j2commerce/products/:id/variants/:vid', 'products.deleteVariant', ['id' => '\d+', 'vid' => '\d+'], $private),
 
+            // Product duplicate and type change: the admin Duplicate and Change Product Type, answering with the product
+            new Route(['POST'], 'v1/j2commerce/products/:id/duplicate', 'products.duplicate', ['id' => '\d+'], $private),
+            new Route(['POST'], 'v1/j2commerce/products/:id/type', 'products.changeType', ['id' => '\d+'], $private),
+
             // Customer addresses
             new Route(['GET'], 'v1/j2commerce/customers/:id/addresses', 'addresses.displayList', ['id' => '(\d+)'], $private),
 
