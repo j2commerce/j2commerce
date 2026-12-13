@@ -297,6 +297,11 @@ img.j2commerce-product-main-image.zoom-img {
     color:var(--warning);
 }
 
+.j2commerce-product-stock:empty,
+.j2commerce-product-stock-container .in-stock:empty {
+    display: none;
+}
+
 .j2commerce-product-stock-container .in-stock:before, .j2commerce-product-stock-container .out-of-stock:before {
     content: "";
     width: 12px;

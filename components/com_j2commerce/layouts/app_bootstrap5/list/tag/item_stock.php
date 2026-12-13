@@ -13,6 +13,7 @@ defined('_JEXEC') or die;
 
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Language\Text;
+use J2Commerce\Component\J2commerce\Administrator\Helper\ConfigHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ProductHelper;
 
@@ -38,15 +39,16 @@ if (!$inStock) {
 } elseif ($manageStock) {
     $componentParams = ComponentHelper::getParams('com_j2commerce');
     $stockText = ProductHelper::displayStock($variant, $componentParams);
-
-    if (empty($stockText)) {
-        return;
-    }
+} elseif (\in_array(ConfigHelper::getStockDisplayFormat(), ['low_stock', 'no_display'], true)) {
+    $stockText = '';
 } else {
     $stockText = Text::_('COM_J2COMMERCE_IN_STOCK');
 }
+
+// Variant products keep an empty label (hidden by CSS :empty, so no whitespace inside) for a variant switch to fill.
+if ($stockText === '' && !\in_array($product->product_type ?? '', ProductHelper::getVariableProductTypes(), true)) {
+    return;
+}
 $show = $productHelper->validateVariableProduct($product);
 ?>
-<div class="j2commerce-product-stock small p-2 text-center <?php echo $stockClass; ?><?php echo !$show && ($showCart ?? false) ? ' invisible' : ''; ?>">
-    <?php echo htmlspecialchars($stockText, ENT_QUOTES, 'UTF-8'); ?>
-</div>
+<div class="j2commerce-product-stock small p-2 text-center <?php echo $stockClass; ?><?php echo !$show && ($showCart ?? false) ? ' invisible' : ''; ?>"><?php echo htmlspecialchars($stockText, ENT_QUOTES, 'UTF-8'); ?></div>

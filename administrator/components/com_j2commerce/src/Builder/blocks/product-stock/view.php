@@ -9,6 +9,7 @@
  */
 \defined('_JEXEC') or die;
 
+use J2Commerce\Component\J2commerce\Administrator\Helper\ConfigHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ProductHelper;
 use Joomla\CMS\Component\ComponentHelper;
@@ -42,6 +43,8 @@ if (!$inStock) {
     if (empty($stockText)) {
         return;
     }
+} elseif (\in_array(ConfigHelper::getStockDisplayFormat(), ['low_stock', 'no_display'], true)) {
+    return;
 } else {
     $stockText = Text::_('COM_J2COMMERCE_IN_STOCK');
 }

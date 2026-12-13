@@ -598,7 +598,6 @@
                 description="COM_J2COMMERCE_CONFIG_STOCK_DISPLAY_DESC"
                 default="always_show"
                 validate="options"
-                showon="enable_inventory:1"
             >
                 <option value="always_show">COM_J2COMMERCE_STOCK_ALWAYS_SHOW</option>
                 <option value="low_stock">COM_J2COMMERCE_STOCK_LOW_ONLY</option>

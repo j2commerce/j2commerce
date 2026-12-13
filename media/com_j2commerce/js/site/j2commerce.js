@@ -1048,7 +1048,8 @@ const J2Commerce = {
         // Anything mirroring the button (a sticky add-to-cart bar, say) re-reads it from here.
         container.dispatchEvent(new CustomEvent('j2commerce:variantChanged', { bubbles: true, detail: { available } }));
 
-        if (statusText) {
+        // An empty status still clears the previous variant's announcement.
+        if (statusText || document.getElementById('j2commerce-live-status')) {
             this.announce(statusText);
         }
     },
@@ -1065,8 +1066,9 @@ const J2Commerce = {
             document.body.appendChild(region);
         }
 
+        window.clearTimeout(this._announceTimer);
         region.textContent = '';
-        window.setTimeout(() => { region.textContent = message; }, 50);
+        this._announceTimer = window.setTimeout(() => { region.textContent = message; }, 50);
     },
 
     updateProductDisplay(productId, response, form) {
