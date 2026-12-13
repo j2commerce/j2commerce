@@ -37,6 +37,8 @@ use Joomla\CMS\Event\Module\AfterModuleListEvent;
 use Joomla\CMS\Event\Result\ResultAwareInterface;
 use Joomla\CMS\Factory;
 use Joomla\CMS\HTML\HTMLHelper;
+use Joomla\CMS\Language\LanguageHelper;
+use Joomla\CMS\Language\Multilanguage;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\Plugin\CMSPlugin;
@@ -2197,6 +2199,15 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $document->addScriptOptions('com_j2commerce.productTypes', [
                 'clientVariant' => ProductTypeHelper::typesWith(ProductTypeHelper::CLIENT_VARIANT),
             ]);
+
+            // The page's URL language code, which scripts send with product.update requests so they are answered in it.
+            $language = Multilanguage::isEnabled()
+                ? LanguageHelper::getLanguages('lang_code')[$app->getLanguage()->getTag()] ?? null
+                : null;
+
+            if ($language !== null) {
+                $document->addScriptOptions('com_j2commerce.language', $language->sef);
+            }
         }
 
         $debugMode = (bool) $this->params->get('debug_mode', 0);

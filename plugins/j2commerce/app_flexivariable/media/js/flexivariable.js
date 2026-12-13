@@ -85,9 +85,12 @@ const J2CommerceFlexivariable = {
             detail: { form, formData }
         }));
 
+        // Absent when the component's site script is not on the page.
+        const langParam = window.J2Commerce?.getLanguageParam?.() ?? '';
+
         try {
             const response = await fetch(
-                this.baseUrl + '/index.php?option=com_j2commerce&view=product&task=product.update&format=json',
+                this.baseUrl + '/index.php?option=com_j2commerce&view=product&task=product.update&format=json' + langParam,
                 {
                     method: 'POST',
                     body: formData,
