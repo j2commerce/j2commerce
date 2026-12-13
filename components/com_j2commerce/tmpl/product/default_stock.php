@@ -24,9 +24,9 @@ $manageStock = J2CommerceHelper::product()->managing_stock($this->item->variant)
 
 <div class="product-stock-container d-flex align-items-center fs-sm ms-auto">
     <?php if(isset($this->item->variant) && $manageStock === true):?>
-        <?php if($this->item->variant->availability): ?>
-            <span class="instock availability d-flex align-items-center text-success"><span class="si-check-circle me-2"></span><span class="fs-sm"><?= $displayStock ?: Text::_('COM_J2COMMERCE_AVAILABLE') ?></span></span>
-        <?php else: ?>
+        <?php if($this->item->variant->availability && $displayStock !== ''): ?>
+            <span class="instock availability d-flex align-items-center text-success"><span class="si-check-circle me-2"></span><span class="fs-sm"><?= $displayStock ?></span></span>
+        <?php elseif(!$this->item->variant->availability): ?>
             <span class="outofstock availability d-flex align-items-center text-warning"><span class="si-banned me-2"></span><span class="fs-sm"><?= Text::_('COM_J2COMMERCE_STOCK_OUT_OF_STOCK') ?></span></span>
         <?php endif; ?>
     <?php endif; ?>
