@@ -27,6 +27,8 @@ use Joomla\Database\DatabaseDriver;
  */
 class CustomfieldTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     // #__j2commerce_addresses columns shipped by install.mysql.utf8.sql; never dropped by a custom field.
     private const BASE_ADDRESS_COLUMNS = [
         'j2commerce_address_id', 'user_id', 'first_name', 'last_name', 'email', 'address_1', 'address_2',
@@ -62,8 +64,7 @@ class CustomfieldTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         // Validate field_name

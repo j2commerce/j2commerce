@@ -27,6 +27,8 @@ use Joomla\Database\ParameterType;
  */
 class CouponTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * Constructor.
      *
@@ -111,9 +113,7 @@ class CouponTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-
-            return false;
+            return $this->fail($e);
         }
 
         // Validate coupon name

@@ -15,6 +15,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Table;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\Table\Table;
 use Joomla\Database\DatabaseDriver;
 use Joomla\Database\ParameterType;
@@ -94,7 +95,9 @@ class OptionTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            throw new \Exception($e->getMessage());
+            Log::add('OptionTable: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
+
+            throw new \Exception(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
         }
 
         // Check required fields

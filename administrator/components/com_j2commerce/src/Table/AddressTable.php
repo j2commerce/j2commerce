@@ -20,6 +20,8 @@ use Joomla\Database\DatabaseDriver;
 
 class AddressTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     public function __construct(DatabaseDriver $db)
     {
         parent::__construct('#__j2commerce_addresses', 'j2commerce_address_id', $db);
@@ -30,9 +32,7 @@ class AddressTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-
-            return false;
+            return $this->fail($e);
         }
 
         // Set empty-string defaults for NOT NULL varchar columns without DB defaults

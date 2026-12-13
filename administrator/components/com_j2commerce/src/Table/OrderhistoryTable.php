@@ -22,6 +22,8 @@ use Joomla\Database\DatabaseDriver;
 
 class OrderhistoryTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     public function __construct(DatabaseDriver $db)
     {
         $this->typeAlias = 'com_j2commerce.orderhistory';
@@ -33,8 +35,7 @@ class OrderhistoryTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         if (empty($this->order_id)) {

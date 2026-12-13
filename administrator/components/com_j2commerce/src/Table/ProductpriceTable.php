@@ -24,6 +24,8 @@ use Joomla\Database\DatabaseDriver;
  */
 class ProductpriceTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * Constructor
      *
@@ -52,8 +54,7 @@ class ProductpriceTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         $price = (float) $this->price;

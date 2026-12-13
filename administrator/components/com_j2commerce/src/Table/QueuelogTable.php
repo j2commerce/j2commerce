@@ -19,6 +19,8 @@ use Joomla\Database\DatabaseDriver;
 
 class QueuelogTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     public function __construct(DatabaseDriver $db)
     {
         parent::__construct('#__j2commerce_queue_logs', 'j2commerce_queue_log_id', $db);
@@ -29,9 +31,7 @@ class QueuelogTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-
-            return false;
+            return $this->fail($e);
         }
 
         if (!isset($this->items_total) || $this->items_total === '') {

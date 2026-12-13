@@ -28,6 +28,8 @@ use Joomla\Database\DatabaseDriver;
  */
 class ProductpriceindexTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * Constructor.
      *
@@ -53,8 +55,7 @@ class ProductpriceindexTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         // product_id is required

@@ -28,6 +28,8 @@ use Joomla\Database\ParameterType;
  */
 class EmailtemplateTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * Constructor
      *
@@ -56,8 +58,7 @@ class EmailtemplateTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         // Check for valid email type

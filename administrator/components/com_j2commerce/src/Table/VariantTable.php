@@ -30,6 +30,8 @@ use Joomla\Database\ParameterType;
  */
 class VariantTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * An array of key names to be JSON encoded in the bind method.
      *
@@ -68,8 +70,7 @@ class VariantTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         // === Integer boolean fields - default to 0 ===
@@ -272,8 +273,7 @@ class VariantTable extends Table
                 $db->setQuery($query);
                 $db->execute();
             } catch (\Exception $e) {
-                $this->setError($e->getMessage());
-                return false;
+                return $this->fail($e);
             }
         }
 
