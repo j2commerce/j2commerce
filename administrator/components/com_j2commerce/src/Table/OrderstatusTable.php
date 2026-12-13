@@ -17,7 +17,6 @@ namespace J2Commerce\Component\J2commerce\Administrator\Table;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
-use Joomla\CMS\Log\Log;
 use Joomla\CMS\Table\Table;
 use Joomla\Database\DatabaseDriver;
 
@@ -28,6 +27,8 @@ use Joomla\Database\DatabaseDriver;
  */
 class OrderstatusTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * Constructor.
      *
@@ -58,9 +59,7 @@ class OrderstatusTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            Log::add('Order status check failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
-            $this->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
-            return false;
+            return $this->fail($e);
         }
 
         // Validate status name

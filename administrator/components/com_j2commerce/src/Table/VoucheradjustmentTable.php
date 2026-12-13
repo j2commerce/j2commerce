@@ -26,6 +26,8 @@ use Joomla\Database\DatabaseDriver;
  */
 class VoucheradjustmentTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     private const ADJUSTMENT_TYPES = ['credit', 'debit', 'correction'];
 
     public function __construct(DatabaseDriver $db)
@@ -38,8 +40,7 @@ class VoucheradjustmentTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         if (empty($this->j2commerce_voucher_id)) {

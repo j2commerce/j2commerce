@@ -26,6 +26,8 @@ use Joomla\Database\DatabaseDriver;
  */
 class ProductquantityTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * Constructor.
      *
@@ -50,8 +52,7 @@ class ProductquantityTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         // Set default values

@@ -37,6 +37,8 @@ use Joomla\Event\Event;
  */
 class OrderTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     public function __construct(DatabaseDriver $db)
     {
         parent::__construct('#__j2commerce_orders', 'j2commerce_order_id', $db);
@@ -47,9 +49,7 @@ class OrderTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            Log::add('Order check failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
-            $this->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
-            return false;
+            return $this->fail($e);
         }
 
         $now = Factory::getDate()->toSql();

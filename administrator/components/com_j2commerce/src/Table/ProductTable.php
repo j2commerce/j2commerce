@@ -17,8 +17,6 @@ namespace J2Commerce\Component\J2commerce\Administrator\Table;
 use J2Commerce\Component\J2commerce\Administrator\Service\ProductService;
 use Joomla\CMS\Event\Finder\AfterDeleteEvent;
 use Joomla\CMS\Factory;
-use Joomla\CMS\Language\Text;
-use Joomla\CMS\Log\Log;
 use Joomla\CMS\Table\Table;
 use Joomla\Database\DatabaseDriver;
 use Joomla\Database\ParameterType;
@@ -31,6 +29,8 @@ use Joomla\Utilities\ArrayHelper;
  */
 class ProductTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * An array of key names to be JSON encoded in the bind method.
      *
@@ -285,14 +285,5 @@ class ProductTable extends Table
         }
 
         return true;
-    }
-
-    /** Exception text can carry SQL and schema details: it goes to the log, and callers get a generic error. */
-    private function fail(\Exception $e): bool
-    {
-        Log::add('ProductTable: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
-        $this->setError(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
-
-        return false;
     }
 }

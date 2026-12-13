@@ -28,6 +28,7 @@ use J2Commerce\Component\J2commerce\Administrator\Model\ProductsModel;
 use J2Commerce\Component\J2commerce\Administrator\Table\ProductTable;
 use Joomla\CMS\Event\Finder as FinderEvent;
 use Joomla\CMS\Factory;
+use Joomla\CMS\Language\Text;
 use Joomla\CMS\Log\Log;
 use Joomla\CMS\MVC\Factory\MVCFactoryInterface;
 use Joomla\CMS\Plugin\PluginHelper;
@@ -202,6 +203,14 @@ class ProductService
         return true;
     }
 
+    /** Joomla's Table puts the raw database text in getError(): log it and hand back a generic exception. */
+    private function saveFailure(ProductTable $table): \Exception
+    {
+        Log::add('Product save failed: ' . $table->getError(), Log::ERROR, 'com_j2commerce');
+
+        return new \Exception(Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
+    }
+
     /**
      * Save a product using the proper behavior pattern
      *
@@ -276,7 +285,7 @@ class ProductService
 
         // Bind data to table
         if (!$productTable->bind($data)) {
-            throw new \Exception($productTable->getError());
+            throw $this->saveFailure($productTable);
         }
 
         // Explicitly set nullable integer fields that should be 0 when empty
@@ -294,7 +303,7 @@ class ProductService
         }
 
         if (!$productTable->store()) {
-            throw new \Exception($productTable->getError());
+            throw $this->saveFailure($productTable);
         }
 
         // Update the product ID in data if new

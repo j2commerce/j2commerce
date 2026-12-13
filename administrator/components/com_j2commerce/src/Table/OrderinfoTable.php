@@ -22,6 +22,8 @@ use Joomla\Database\DatabaseDriver;
 
 class OrderinfoTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * Transient: the caller's answer to "does this order need a destination?".
      * Not a column, so insertObject() drops it — check() reads it because it has no
@@ -44,9 +46,7 @@ class OrderinfoTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-
-            return false;
+            return $this->fail($e);
         }
 
         if (empty($this->order_id)) {

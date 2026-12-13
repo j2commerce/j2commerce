@@ -29,6 +29,8 @@ use Joomla\Database\ParameterType;
  */
 class ProductoptionTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * Constructor.
      *
@@ -53,8 +55,7 @@ class ProductoptionTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         // Validate option_id is set

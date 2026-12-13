@@ -27,6 +27,8 @@ use Joomla\Database\DatabaseDriver;
  */
 class ProductimageTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * An array of key names to be JSON encoded in the bind method.
      *
@@ -66,8 +68,7 @@ class ProductimageTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         // Normalize image paths: strip any absolute URL prefix so only relative paths are stored,

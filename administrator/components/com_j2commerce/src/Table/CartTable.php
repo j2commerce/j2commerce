@@ -27,6 +27,8 @@ use Joomla\Database\ParameterType;
  */
 class CartTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     /**
      * Indicates that columns fully support the NULL value in the database
      *
@@ -61,9 +63,7 @@ class CartTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-
-            return false;
+            return $this->fail($e);
         }
 
         $date = Factory::getDate()->toSql();

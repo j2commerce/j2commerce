@@ -27,6 +27,8 @@ use Joomla\Database\ParameterType;
  */
 class VoucherTable extends Table
 {
+    use ReportsCaughtExceptionTrait;
+
     public function __construct(DatabaseDriver $db)
     {
         parent::__construct('#__j2commerce_vouchers', 'j2commerce_voucher_id', $db);
@@ -40,8 +42,7 @@ class VoucherTable extends Table
         try {
             parent::check();
         } catch (\Exception $e) {
-            $this->setError($e->getMessage());
-            return false;
+            return $this->fail($e);
         }
 
         // Validate voucher code
