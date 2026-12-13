@@ -112,17 +112,18 @@ class DashboardController extends BaseController
             $breakdown    = $analyticsModel->getConversionBreakdown($fromDate, $toDate);
 
             $data = [
-                'totalRevenue'     => $totalRevenue,
-                'orderCount'       => $analyticsModel->getOrderCount($fromDate, $toDate),
-                'conversionRate'   => (float) ($breakdown['overallRate'] ?? 0.0),
-                'totalSessions'    => (int) ($breakdown['totalSessions'] ?? 0),
-                'revenueByDay'     => $analyticsModel->getRevenueByDay($fromDate, $toDate),
-                'previousPeriod'   => $analyticsModel->getPreviousPeriodData($fromDate, $toDate),
-                'from'             => $from,
-                'to'               => $to,
-                'formattedRevenue' => CurrencyHelper::format($totalRevenue),
-                'currencySymbol'   => CurrencyHelper::getSymbol(),
-                'currencyPosition' => CurrencyHelper::getSymbolPosition(),
+                'totalRevenue'       => $totalRevenue,
+                'orderCount'         => $analyticsModel->getOrderCount($fromDate, $toDate),
+                'excludedOrderCount' => $analyticsModel->getExcludedOrderCount($fromDate, $toDate),
+                'conversionRate'     => (float) ($breakdown['overallRate'] ?? 0.0),
+                'totalSessions'      => (int) ($breakdown['totalSessions'] ?? 0),
+                'revenueByDay'       => $analyticsModel->getRevenueByDay($fromDate, $toDate),
+                'previousPeriod'     => $analyticsModel->getPreviousPeriodData($fromDate, $toDate),
+                'from'               => $from,
+                'to'                 => $to,
+                'formattedRevenue'   => CurrencyHelper::format($totalRevenue),
+                'currencySymbol'     => CurrencyHelper::getSymbol(),
+                'currencyPosition'   => CurrencyHelper::getSymbolPosition(),
             ];
 
             $this->app->setHeader('Content-Type', 'application/json; charset=utf-8');

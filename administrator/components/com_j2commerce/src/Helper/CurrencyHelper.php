@@ -536,7 +536,8 @@ class CurrencyHelper
 
         // Get currency properties. The symbol and the two separators are merchant-authored
         // and the composed result is echoed by its callers, so they are encoded where they
-        // are read; number_format()'s own digits stay untouched.
+        // are read; number_format()'s own digits stay untouched. An apostrophe separator
+        // (Swiss format) becomes the typographic one, which reads the same in HTML and text.
         $currency         = self::$currencies[$currencyCode] ?? [];
         $currencyPosition = (string) ($currency['currency_position'] ?? 'pre');
         $currencySymbol   = htmlspecialchars((string) ($currency['currency_symbol'] ?? ''), ENT_QUOTES, 'UTF-8');
@@ -560,8 +561,8 @@ class CurrencyHelper
 
         // Determine separators
         if ($format) {
-            $decimalPoint       = htmlspecialchars((string) ($currency['currency_decimal'] ?? '.'), ENT_QUOTES, 'UTF-8');
-            $thousandsSeparator = htmlspecialchars((string) ($currency['currency_thousands'] ?? ','), ENT_QUOTES, 'UTF-8');
+            $decimalPoint       = htmlspecialchars(str_replace("'", "\u{2019}", (string) ($currency['currency_decimal'] ?? '.')), ENT_QUOTES, 'UTF-8');
+            $thousandsSeparator = htmlspecialchars(str_replace("'", "\u{2019}", (string) ($currency['currency_thousands'] ?? ',')), ENT_QUOTES, 'UTF-8');
         } else {
             // For raw numbers, use standard format
             $decimalPoint       = '.';

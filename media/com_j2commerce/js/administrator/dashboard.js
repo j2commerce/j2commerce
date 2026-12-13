@@ -58,8 +58,15 @@
         const opts = getOpts();
         const symbol = opts.currencySymbol || '$';
         const position = opts.currencyPosition || 'pre';
-        const num = parseFloat(value || 0).toFixed(2);
-        return position === 'pre' ? symbol + num : num + symbol;
+        const decimals = opts.currencyDecimals ?? 2;
+        // An empty thousands separator is a valid setting, so only a missing option falls back.
+        const separators = { group: opts.currencyThousands ?? ',', decimal: opts.currencyDecimal ?? '.' };
+        const num = new Intl.NumberFormat('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })
+            .formatToParts(parseFloat(value || 0))
+            .map((part) => separators[part.type] ?? part.value)
+            .join('')
+            .replaceAll("'", '\u2019'); // Same apostrophe as CurrencyHelper::format().
+        return position === 'pre' ? symbol + num : num + ' ' + symbol;
     }
 
     function formatChartDate(dateStr) {
