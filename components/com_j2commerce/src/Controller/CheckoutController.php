@@ -312,6 +312,7 @@ class CheckoutController extends BaseController
         $session->set('shipping_country_id', (int) ($data['country_id'] ?? 0), 'j2commerce');
         $session->set('shipping_zone_id', (int) ($data['zone_id'] ?? 0), 'j2commerce');
         $session->set('shipping_postcode', $data['zip'] ?? '', 'j2commerce');
+        $session->set('shipping_city', (string) ($data['city'] ?? ''), 'j2commerce');
 
         $this->clearShippingSelection();
     }
@@ -438,17 +439,25 @@ class CheckoutController extends BaseController
                     $session->set('shipping_country_id', (int) $addressInfo->country_id, 'j2commerce');
                     $session->set('shipping_zone_id', (int) $addressInfo->zone_id, 'j2commerce');
                     $session->set('shipping_postcode', $addressInfo->zip ?? '', 'j2commerce');
+                    $session->set('shipping_city', (string) ($addressInfo->city ?? ''), 'j2commerce');
                 }
 
                 if ($taxDefault === 'billing') {
                     $session->set('billing_country_id', (int) $addressInfo->country_id, 'j2commerce');
                     $session->set('billing_zone_id', (int) $addressInfo->zone_id, 'j2commerce');
                     $session->set('billing_postcode', $addressInfo->zip ?? '', 'j2commerce');
+
+                    // The ship-to written before login belongs to the guest; the shipping step sets the member's.
+                    $session->clear('shipping_country_id', 'j2commerce');
+                    $session->clear('shipping_zone_id', 'j2commerce');
+                    $session->clear('shipping_postcode', 'j2commerce');
+                    $session->clear('shipping_city', 'j2commerce');
                 }
             } else {
                 $session->clear('shipping_country_id', 'j2commerce');
                 $session->clear('shipping_zone_id', 'j2commerce');
                 $session->clear('shipping_postcode', 'j2commerce');
+                $session->clear('shipping_city', 'j2commerce');
                 $session->clear('billing_country_id', 'j2commerce');
                 $session->clear('billing_zone_id', 'j2commerce');
                 $session->clear('billing_postcode', 'j2commerce');
@@ -460,6 +469,7 @@ class CheckoutController extends BaseController
         }
 
         $session->clear('guest', 'j2commerce');
+        $session->clear('guest_shipping', 'j2commerce');
     }
 
     /** Register form resubmitted for an existing email: only that account's own password earns more than the generic answer. */
@@ -1125,6 +1135,7 @@ class CheckoutController extends BaseController
             $session->set('shipping_country_id', $session->get('billing_country_id', 0, 'j2commerce'), 'j2commerce');
             $session->set('shipping_zone_id', $session->get('billing_zone_id', 0, 'j2commerce'), 'j2commerce');
             $session->set('shipping_postcode', $session->get('billing_postcode', '', 'j2commerce'), 'j2commerce');
+            $session->clear('shipping_city', 'j2commerce');
 
             $this->clearShippingSelection();
         } else {
@@ -1249,6 +1260,7 @@ class CheckoutController extends BaseController
             $session->set('shipping_country_id', (int) ($addressTable->country_id ?? 0), 'j2commerce');
             $session->set('shipping_zone_id', (int) ($addressTable->zone_id ?? 0), 'j2commerce');
             $session->set('shipping_postcode', $addressTable->zip ?? '', 'j2commerce');
+            $session->set('shipping_city', (string) ($addressTable->city ?? ''), 'j2commerce');
 
             $this->clearShippingSelection();
         } else {
