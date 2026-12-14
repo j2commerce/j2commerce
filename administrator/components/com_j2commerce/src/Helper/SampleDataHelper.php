@@ -215,21 +215,21 @@ final class SampleDataHelper
     ];
 
     private const COUPONS_DATA = [
-        ['name' => 'Welcome Discount', 'code' => 'WELCOME10', 'value' => 10.00, 'value_type' => 'percentage', 'free_shipping' => 0, 'min_subtotal' => '0'],
-        ['name' => 'Summer Sale', 'code' => 'SUMMER20', 'value' => 20.00, 'value_type' => 'percentage', 'free_shipping' => 0, 'min_subtotal' => '0'],
-        ['name' => 'Free Shipping', 'code' => 'FREESHIP', 'value' => 0.00, 'value_type' => 'percentage', 'free_shipping' => 1, 'min_subtotal' => '50'],
-        ['name' => 'Fixed Discount', 'code' => 'SAVE5', 'value' => 5.00, 'value_type' => 'fixed', 'free_shipping' => 0, 'min_subtotal' => '0'],
-        ['name' => 'VIP Discount', 'code' => 'VIP25', 'value' => 25.00, 'value_type' => 'percentage', 'free_shipping' => 0, 'min_subtotal' => '0'],
-        ['name' => 'Flash Sale', 'code' => 'FLASH15', 'value' => 15.00, 'value_type' => 'percentage', 'free_shipping' => 0, 'min_subtotal' => '0'],
-        ['name' => 'Bundle Saver', 'code' => 'BUNDLE30', 'value' => 30.00, 'value_type' => 'percentage', 'free_shipping' => 0, 'min_subtotal' => '100'],
-        ['name' => 'Loyalty Reward', 'code' => 'LOYAL10', 'value' => 10.00, 'value_type' => 'fixed', 'free_shipping' => 0, 'min_subtotal' => '0'],
-        ['name' => 'Clearance Deal', 'code' => 'CLEAR40', 'value' => 40.00, 'value_type' => 'percentage', 'free_shipping' => 0, 'min_subtotal' => '0'],
-        ['name' => 'New Year Offer', 'code' => 'NEWYEAR', 'value' => 12.00, 'value_type' => 'percentage', 'free_shipping' => 1, 'min_subtotal' => '75'],
-        ['name' => 'Back to School', 'code' => 'BTS2026', 'value' => 18.00, 'value_type' => 'percentage', 'free_shipping' => 0, 'min_subtotal' => '0'],
-        ['name' => 'Holiday Special', 'code' => 'HOLIDAY', 'value' => 25.00, 'value_type' => 'fixed', 'free_shipping' => 0, 'min_subtotal' => '150'],
-        ['name' => 'Early Bird', 'code' => 'EARLY20', 'value' => 20.00, 'value_type' => 'percentage', 'free_shipping' => 0, 'min_subtotal' => '0'],
-        ['name' => 'Referral Bonus', 'code' => 'REFER15', 'value' => 15.00, 'value_type' => 'fixed', 'free_shipping' => 0, 'min_subtotal' => '0'],
-        ['name' => 'Student Discount', 'code' => 'STUDENT', 'value' => 10.00, 'value_type' => 'percentage', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'Welcome Discount', 'code' => 'WELCOME10', 'value' => 10.00, 'value_type' => 'percentage_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'Summer Sale', 'code' => 'SUMMER20', 'value' => 20.00, 'value_type' => 'percentage_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'Free Shipping', 'code' => 'FREESHIP', 'value' => 0.00, 'value_type' => 'percentage_cart', 'free_shipping' => 1, 'min_subtotal' => '50'],
+        ['name' => 'Fixed Discount', 'code' => 'SAVE5', 'value' => 5.00, 'value_type' => 'fixed_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'VIP Discount', 'code' => 'VIP25', 'value' => 25.00, 'value_type' => 'percentage_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'Flash Sale', 'code' => 'FLASH15', 'value' => 15.00, 'value_type' => 'percentage_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'Bundle Saver', 'code' => 'BUNDLE30', 'value' => 30.00, 'value_type' => 'percentage_cart', 'free_shipping' => 0, 'min_subtotal' => '100'],
+        ['name' => 'Loyalty Reward', 'code' => 'LOYAL10', 'value' => 10.00, 'value_type' => 'fixed_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'Clearance Deal', 'code' => 'CLEAR40', 'value' => 40.00, 'value_type' => 'percentage_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'New Year Offer', 'code' => 'NEWYEAR', 'value' => 12.00, 'value_type' => 'percentage_cart', 'free_shipping' => 1, 'min_subtotal' => '75'],
+        ['name' => 'Back to School', 'code' => 'BTS2026', 'value' => 18.00, 'value_type' => 'percentage_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'Holiday Special', 'code' => 'HOLIDAY', 'value' => 25.00, 'value_type' => 'fixed_cart', 'free_shipping' => 0, 'min_subtotal' => '150'],
+        ['name' => 'Early Bird', 'code' => 'EARLY20', 'value' => 20.00, 'value_type' => 'percentage_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'Referral Bonus', 'code' => 'REFER15', 'value' => 15.00, 'value_type' => 'fixed_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
+        ['name' => 'Student Discount', 'code' => 'STUDENT', 'value' => 10.00, 'value_type' => 'percentage_cart', 'free_shipping' => 0, 'min_subtotal' => '0'],
     ];
 
     private const VOUCHERS_DATA = [
@@ -2172,7 +2172,7 @@ final class SampleDataHelper
         $v->use_store_config_max_sale_qty = 1;
         $v->notify_qty                    = 0.0;
         $v->use_store_config_notify_qty   = 1;
-        $v->availability                  = 0;
+        $v->availability                  = 1;
         $v->sold                          = 0.0;
         $v->allow_backorder               = 0;
         $v->isdefault_variant             = $isMaster ? 1 : 0;
