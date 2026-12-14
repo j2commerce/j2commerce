@@ -70,7 +70,7 @@ if ($showWelcome) {
             </button>
 
             <div class="collapse navbar-collapse" id="j2commerceNavbar">
-                <ul class="navbar-nav mb-2 mb-lg-0 w-100 justify-content-end">
+                <ul class="navbar-nav flex-wrap mb-2 mb-lg-0 w-100 justify-content-end">
                     <?php foreach ($items as $item) : ?>
                         <?php if (isset($item['children']) && !empty($item['children'])) : ?>
                             <!-- Dropdown Menu -->
