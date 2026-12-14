@@ -318,7 +318,6 @@ class ProductService
             // For behaviors without setRawData, use reflection
             $reflectionClass = new \ReflectionClass($behavior);
             $rawDataProperty = $reflectionClass->getProperty('_rawData');
-            $rawDataProperty->setAccessible(true);
             $rawDataProperty->setValue($behavior, $data);
         }
 

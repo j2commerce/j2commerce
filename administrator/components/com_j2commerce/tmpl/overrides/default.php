@@ -22,9 +22,13 @@ $wa = $this->getDocument()->getWebAssetManager();
 $wa->getRegistry()->addRegistryFile('media/com_templates/joomla.asset.json');
 $wa->useScript('form.validate')
     ->useScript('keepalive')
-    ->useScript('com_templates.admin-templates')
     ->useStyle('com_templates.admin-templates')
     ->useStyle('com_j2commerce.admin.css');
+
+// The file tree script expects a tree, and default_editor.php renders none until the first override exists.
+if (!empty($this->overrideFiles['layouts']) || !empty($this->overrideFiles['tmpl']) || !empty($this->overrideFiles['siblings'])) {
+    $wa->useScript('com_templates.admin-templates');
+}
 
 $activeTab = $this->activeTab;
 ?>

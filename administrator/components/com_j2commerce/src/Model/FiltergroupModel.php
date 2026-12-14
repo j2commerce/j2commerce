@@ -215,8 +215,7 @@ class FiltergroupModel extends AdminModel
                     try {
                         $reflection = new \ReflectionObject($item);
                         if ($reflection->hasProperty('enabled')) {
-                            $property = $reflection->getProperty('enabled');
-                            $property->setAccessible(true);
+                            $property        = $reflection->getProperty('enabled');
                             $item->published = $property->getValue($item);
                         }
                     } catch (\ReflectionException $e) {

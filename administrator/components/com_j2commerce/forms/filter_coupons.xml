@@ -27,8 +27,10 @@
             onchange="this.form.submit();"
         >
             <option value="">COM_J2COMMERCE_FILTER_SELECT_VALUE_TYPE</option>
-            <option value="percentage">COM_J2COMMERCE_VALUE_TYPE_PERCENTAGE</option>
-            <option value="fixed">COM_J2COMMERCE_VALUE_TYPE_FIXED</option>
+            <option value="fixed_cart">COM_J2COMMERCE_VALUE_TYPE_FIXED_CART</option>
+            <option value="fixed_product">COM_J2COMMERCE_VALUE_TYPE_FIXED_PRODUCT</option>
+            <option value="percentage_cart">COM_J2COMMERCE_VALUE_TYPE_PERCENTAGE_CART</option>
+            <option value="percentage_product">COM_J2COMMERCE_VALUE_TYPE_PERCENTAGE_PRODUCT</option>
         </field>
 
         <field

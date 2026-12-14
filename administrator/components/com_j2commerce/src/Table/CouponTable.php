@@ -189,7 +189,7 @@ class CouponTable extends Table
 
         // Set default value_type
         if (empty($this->value_type)) {
-            $this->value_type = 'percentage';
+            $this->value_type = 'fixed_cart';
         }
 
         // Set default empty strings for text fields that cannot be null
