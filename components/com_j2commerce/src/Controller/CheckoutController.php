@@ -2332,7 +2332,7 @@ class CheckoutController extends BaseController
         // tokenless GET it is ignored outright rather than written verbatim to the order.
         $customerNote = $tokenlessGatewayReturn
             ? ''
-            : $this->sanitizeCustomerNote($this->input->getString('customer_note', ''));
+            : $this->readCustomerNote();
 
         if ($orderTable && !empty($customerNote) && !empty($orderId)) {
             $orderTable->customer_note = $customerNote;
@@ -3123,7 +3123,7 @@ class CheckoutController extends BaseController
         }
 
         try {
-            $customerNote = $this->sanitizeCustomerNote($this->input->getString('customer_note', ''));
+            $customerNote = $this->readCustomerNote();
 
             // Read back by CartOrder when the order row is rebuilt, so the note survives a
             // re-confirm that replaces the row this request writes to.
@@ -3158,9 +3158,16 @@ class CheckoutController extends BaseController
         $this->app->close();
     }
 
-    private function sanitizeCustomerNote(string $note): string
+    /** Keeps the note as typed; a "<" is always followed by a space, so it stays plain text in HTML and in text emails. */
+    private function readCustomerNote(): string
     {
-        return mb_substr(strip_tags($note), 0, self::CUSTOMER_NOTE_MAX_LENGTH);
+        $note = $this->input->getRaw('customer_note', '');
+
+        if (!\is_string($note)) {
+            return '';
+        }
+
+        return mb_substr((string) preg_replace('~<(?!\s)~', '< ', mb_scrub($note)), 0, self::CUSTOMER_NOTE_MAX_LENGTH);
     }
 
     // =========================================================================
