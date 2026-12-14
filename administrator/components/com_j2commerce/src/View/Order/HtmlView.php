@@ -564,6 +564,9 @@ class HtmlView extends BaseHtmlView
         $session->set('shipping_country_id', (int) ($info->shipping_country_id ?? 0), 'j2commerce');
         $session->set('shipping_zone_id', (int) ($info->shipping_zone_id ?? 0), 'j2commerce');
         // Carrier plugins (UPS/USPS/FedEx/DHL…) additionally read the postcode/city.
+        $session->set('shipping_postcode', (string) ($info->shipping_zip ?? ''), 'j2commerce');
+        // Compat: UPS <= 6.0.9, USPS Advanced, Shipping Categories and Subscription Auto-Delivery read this
+        // retired key. DELETE WHEN: those extensions read shipping_postcode or call ShippingDestination::resolve().
         $session->set('shipping_postal_code', (string) ($info->shipping_zip ?? ''), 'j2commerce');
         $session->set('shipping_city', (string) ($info->shipping_city ?? ''), 'j2commerce');
 
@@ -594,6 +597,7 @@ class HtmlView extends BaseHtmlView
 
                 return (object) [
                     'address_1'  => (string) ($info->shipping_address_1 ?? ''),
+                    'address_2'  => (string) ($info->shipping_address_2 ?? ''),
                     'city'       => (string) ($info->shipping_city ?? ''),
                     'zone_id'    => (int) ($info->shipping_zone_id ?? 0),
                     'zip'        => (string) ($info->shipping_zip ?? ''),

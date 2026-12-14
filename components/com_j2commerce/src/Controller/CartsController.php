@@ -1369,8 +1369,7 @@ class CartsController extends BaseController
 
         UtilitiesHelper::clearCache();
 
-        $model   = $this->getCartModel();
-        $session = $this->app->getSession();
+        $model = $this->getCartModel();
 
         $countryId       = $this->input->getInt('country_id', 0);
         $zoneId          = $this->input->getInt('zone_id', 0);
@@ -1399,29 +1398,7 @@ class CartsController extends BaseController
         J2CommerceHelper::plugin()->event('BeforeShippingEstimate', [&$json]);
 
         if (empty($json)) {
-            if ($countryId || $zoneId) {
-                if ($countryId) {
-                    $session->set('billing_country_id', $countryId, 'j2commerce');
-                    $session->set('shipping_country_id', $countryId, 'j2commerce');
-                }
-
-                if ($zoneId) {
-                    $session->set('billing_zone_id', $zoneId, 'j2commerce');
-                    $session->set('shipping_zone_id', $zoneId, 'j2commerce');
-                }
-
-                $session->set('force_calculate_shipping', 1, 'j2commerce');
-            }
-
-            if ($postcode) {
-                $session->set('shipping_postcode', $postcode, 'j2commerce');
-                $session->set('billing_postcode', $postcode, 'j2commerce');
-            }
-
-            if ($city) {
-                $session->set('shipping_city', $city, 'j2commerce');
-                $session->set('billing_city', $city, 'j2commerce');
-            }
+            $this->storeEstimateAddress($countryId, $zoneId, $postcode, $city);
 
             $url              = $model->getCartUrl();
             $json['redirect'] = $url;
@@ -1431,6 +1408,29 @@ class CartsController extends BaseController
         J2CommerceHelper::plugin()->event('AfterShippingEstimate', [&$json]);
 
         $this->sendJsonResponse($json);
+    }
+
+    /**
+     * The estimate replaces the whole destination: a field left empty clears the value an
+     * earlier estimate wrote, so rates are never quoted against a mix of two addresses.
+     * Without a country there is no destination, and the stored one is left alone.
+     */
+    private function storeEstimateAddress(int $countryId, int $zoneId, string $postcode, string $city): void
+    {
+        if ($countryId < 1) {
+            return;
+        }
+
+        $session = $this->app->getSession();
+
+        foreach (['shipping', 'billing'] as $type) {
+            $session->set($type . '_country_id', $countryId, 'j2commerce');
+            $session->set($type . '_zone_id', $zoneId, 'j2commerce');
+            $session->set($type . '_postcode', $postcode, 'j2commerce');
+            $session->set($type . '_city', $city, 'j2commerce');
+        }
+
+        $session->set('force_calculate_shipping', 1, 'j2commerce');
     }
 
     /**
@@ -1487,29 +1487,7 @@ class CartsController extends BaseController
         J2CommerceHelper::plugin()->event('BeforeShippingEstimate', [&$json]);
 
         if (empty($json['error'])) {
-            if ($countryId || $zoneId) {
-                if ($countryId) {
-                    $session->set('billing_country_id', $countryId, 'j2commerce');
-                    $session->set('shipping_country_id', $countryId, 'j2commerce');
-                }
-
-                if ($zoneId) {
-                    $session->set('billing_zone_id', $zoneId, 'j2commerce');
-                    $session->set('shipping_zone_id', $zoneId, 'j2commerce');
-                }
-
-                $session->set('force_calculate_shipping', 1, 'j2commerce');
-            }
-
-            if ($postcode) {
-                $session->set('shipping_postcode', $postcode, 'j2commerce');
-                $session->set('billing_postcode', $postcode, 'j2commerce');
-            }
-
-            if ($city) {
-                $session->set('shipping_city', $city, 'j2commerce');
-                $session->set('billing_city', $city, 'j2commerce');
-            }
+            $this->storeEstimateAddress($countryId, $zoneId, $postcode, $city);
 
             /** @var \J2Commerce\Component\J2commerce\Site\Model\CartsModel $cartsModel */
             $cartsModel = $this->getModel('Carts');
