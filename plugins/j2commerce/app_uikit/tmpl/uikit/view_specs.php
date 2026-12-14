@@ -23,7 +23,7 @@ $hide_empty_product_dimensions = $this->params->get('item_hide_empty_product_dim
 $productfilters = $this->product->productfilters ?? [];
 
 ?>
-<?php if (isset($productfilters)) : ?>
+<?php if ($show_product_filters && !empty($productfilters)) : ?>
     <div class="j2commerce-product-specifications">
         <table class="uk-table">
             <?php foreach ($productfilters as $group_id => $rows) : ?>
