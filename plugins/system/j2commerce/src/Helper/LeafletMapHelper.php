@@ -16,11 +16,18 @@ namespace J2Commerce\Plugin\System\J2Commerce\Helper;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use Joomla\CMS\Factory;
+use Joomla\CMS\Language\Text;
 use Joomla\CMS\Plugin\PluginHelper;
 use Joomla\Registry\Registry;
 
 class LeafletMapHelper
 {
+    private const CONFIRMATION_MAP_ID = 'j2c-confirmation-map';
+
+    /** Closest zoom for an approximate match: region matches use REGION_ZOOM, postcode and city matches CITY_ZOOM. */
+    private const CITY_ZOOM   = 11;
+    private const REGION_ZOOM = 7;
+
     public static function loadMap(string $address, string $mapId = 'leaflet-map'): bool
     {
         $address = trim($address);
@@ -49,20 +56,47 @@ class LeafletMapHelper
         string $mapId = 'leaflet-map'
     ): bool {
         $params = self::getPluginParams();
+
+        // Checked here, not in the layouts, so template overrides of the confirmation page follow the setting too.
+        if ($mapId === self::CONFIRMATION_MAP_ID && !(int) $params->get('leaflet_show_on_order_confirm', 1)) {
+            return false;
+        }
+
         $email  = self::getNominatimEmail($params);
-        $coords = GeocodingHelper::geocodeStructured($street, $city, $state, $zip, $country, $email);
+        $coords = GeocodingHelper::geocodeDetailed($street, $city, $state, $zip, $country, $email);
 
         if ($coords === null) {
             return false;
         }
 
-        $displayAddress = implode(', ', array_filter([$street, $city, $state, $zip, $country]));
+        $area = implode(', ', array_filter([$city, $state, $zip, $country]));
 
-        return self::registerMapAssets($coords, $displayAddress, $mapId, $params);
+        if ($area === '' || !GeocodingHelper::isApproximate($coords['precision'])) {
+            $displayAddress = implode(', ', array_filter([$street, $city, $state, $zip, $country]));
+
+            return self::registerMapAssets($coords, $displayAddress, $mapId, $params);
+        }
+
+        $maxZoom = $coords['precision'] === GeocodingHelper::PRECISION_REGION ? self::REGION_ZOOM : self::CITY_ZOOM;
+
+        $params->set('leaflet_map_zoom', min((int) $params->get('leaflet_map_zoom', 15), $maxZoom));
+
+        return self::registerMapAssets(
+            $coords,
+            $area,
+            $mapId,
+            $params,
+            Text::sprintf('COM_J2COMMERCE_CONFIRMATION_MAP_APPROXIMATE', $area)
+        );
     }
 
-    private static function registerMapAssets(array $coords, string $address, string $mapId, Registry $params): bool
-    {
+    private static function registerMapAssets(
+        array $coords,
+        string $address,
+        string $mapId,
+        Registry $params,
+        string $note = ''
+    ): bool {
         $document = Factory::getApplication()->getDocument();
         $wa       = $document->getWebAssetManager();
 
@@ -79,6 +113,7 @@ class LeafletMapHelper
                     'zoom'         => (int) $params->get('leaflet_map_zoom', 15),
                     'height'       => (int) $params->get('leaflet_map_height', 250),
                     'address'      => $address,
+                    'note'         => $note,
                     'tileProvider' => $params->get('leaflet_tile_provider', 'osm'),
                 ],
             ],
