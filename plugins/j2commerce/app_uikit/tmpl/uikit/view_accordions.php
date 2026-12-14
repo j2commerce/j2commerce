@@ -20,14 +20,19 @@ $hasShortDesc = $this->params->get('item_show_sdesc', 1) && !empty(trim(strip_ta
 $hasLongDesc  = $this->params->get('item_show_ldesc', 1) && !empty(trim(strip_tags($this->product->product_long_desc ?? '')));
 $hasDescription = $hasShortDesc || $hasLongDesc;
 $set_specification_active = !$hasDescription;
+// One level below the product title, or h2 when the title is hidden.
+$titleLevel = $this->params->get('item_show_title', 1) ? max(1, (int) $this->params->get('item_title_headertag', 2)) : 1;
+$headingTag = 'h' . min(6, $titleLevel + 1);
 ?>
 <?php echo J2CommerceHelper::plugin()->eventWithHtml('BeforeProductContent', [$this->product, J2CommerceHelper::utilities()->getContext('view_content')])->getArgument('html', ''); ?>
-<ul class="uk-accordion uk-margin-large-top" id="j2CommerceAccordion" uk-accordion>
+<ul class="uk-accordion uk-margin-large-top" id="j2CommerceAccordion" uk-accordion="toggle: .uk-accordion-title:not(#j2CommerceAccordion .uk-accordion-content *)">
     <?php if ($hasDescription) : ?>
         <li class="uk-open">
-            <a class="uk-accordion-title" href="#">
-                <span class="uk-text-capitalize uk-text-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_DESCRIPTION'); ?></span>
-            </a>
+            <<?php echo $headingTag; ?> class="uk-margin-remove">
+                <a class="uk-accordion-title" href="#">
+                    <span class="uk-text-capitalize uk-text-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_DESCRIPTION'); ?></span>
+                </a>
+            </<?php echo $headingTag; ?>>
             <div class="uk-accordion-content">
                 <?php echo $this->loadTemplate('ldesc'); ?>
             </div>
@@ -35,9 +40,11 @@ $set_specification_active = !$hasDescription;
     <?php endif; ?>
     <?php if ($this->params->get('item_show_product_specification', 0)) : ?>
         <li<?php echo isset($set_specification_active) && $set_specification_active ? ' class="uk-open"' : ''; ?>>
-            <a class="uk-accordion-title" href="#">
-                <span class="uk-text-capitalize uk-text-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_SPECIFICATIONS'); ?></span>
-            </a>
+            <<?php echo $headingTag; ?> class="uk-margin-remove">
+                <a class="uk-accordion-title" href="#">
+                    <span class="uk-text-capitalize uk-text-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_SPECIFICATIONS'); ?></span>
+                </a>
+            </<?php echo $headingTag; ?>>
             <div class="uk-accordion-content">
                 <?php echo $this->loadTemplate('specs'); ?>
             </div>
@@ -45,9 +52,11 @@ $set_specification_active = !$hasDescription;
     <?php endif; ?>
     <?php if ($this->params->get('item_show_product_filters') && !empty($productfilters)) : ?>
         <li>
-            <a class="uk-accordion-title" href="#">
-                <span class="uk-text-capitalize uk-text-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_FILTERS'); ?></span>
-            </a>
+            <<?php echo $headingTag; ?> class="uk-margin-remove">
+                <a class="uk-accordion-title" href="#">
+                    <span class="uk-text-capitalize uk-text-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_FILTERS'); ?></span>
+                </a>
+            </<?php echo $headingTag; ?>>
             <div class="uk-accordion-content">
                 <?php foreach ($productfilters as $group) : ?>
                     <div class="uk-margin-small-bottom">
