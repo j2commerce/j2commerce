@@ -56,7 +56,6 @@ use Joomla\Database\DatabaseInterface;
 use Joomla\Database\Exception\ConnectionFailureException;
 use Joomla\Database\Exception\ExecutionFailureException;
 use Joomla\Database\Exception\PrepareStatementFailureException;
-use Joomla\Database\ParameterType;
 use Joomla\Event\DispatcherInterface;
 use Joomla\Utilities\ArrayHelper;
 
@@ -2382,9 +2381,11 @@ class CheckoutController extends BaseController
             // onJ2CommerceOrderStatusChange, stock reduction, download grants
             // and the status-change history entry. Side effects only run on a
             // successful store of an actual (re-entrant-safe) transition.
-            $wasConfirmed = (int) ($orderTable->order_state_id ?? 0) === 1;
+            // Status ids are install-dependent: resolve the Paid-type status, keeping id 1 as the stock fallback.
+            $confirmedStateId = OrderStatusHelper::idOfType(OrderStatusHelper::TYPE_COMPLETE, 'J2COMMERCE_CONFIRMED') ?: 1;
+            $wasConfirmed     = (int) ($orderTable->order_state_id ?? 0) === $confirmedStateId;
 
-            $orderTable->order_state_id     = 1;
+            $orderTable->order_state_id     = $confirmedStateId;
             $orderTable->transaction_status = 'Completed';
 
             $stored = $orderTable->store();
@@ -2405,7 +2406,7 @@ class CheckoutController extends BaseController
         } else {
             $values = [
                 'order_id'       => $orderId,
-                'order_state_id' => 1,
+                'order_state_id' => OrderStatusHelper::idOfType(OrderStatusHelper::TYPE_COMPLETE, 'J2COMMERCE_CONFIRMED') ?: 1,
             ];
 
             try {
@@ -3301,26 +3302,38 @@ class CheckoutController extends BaseController
             && !\in_array(strtolower((string) ($requested->transaction_status ?? '')), ['refunded', 'voided'], true);
     }
 
-    /** Order-status ids are install-dependent (the migrator preserves source ids), so the settled/closed set is resolved by name. */
+    /**
+     * Order-status ids are install-dependent (the migrator preserves source ids and merchants add
+     * their own, e.g. "Paid by PayPal"), so the settled/closed set is resolved by Status Type.
+     * Every status classified Paid, Approved, Shipped, Delivered or Cancelled counts.
+     */
     private function settledStatusIds(): array
     {
         static $ids = null;
 
         if ($ids === null) {
-            $db    = Factory::getContainer()->get(DatabaseInterface::class);
-            $names = ['J2COMMERCE_CONFIRMED', 'J2COMMERCE_PROCESSED', 'J2COMMERCE_CANCELLED', 'J2COMMERCE_SHIPPED', 'J2COMMERCE_DELIVERED'];
-            $query = $db->getQuery(true)
-                ->select($db->quoteName(['j2commerce_orderstatus_id', 'orderstatus_name']))
-                ->from($db->quoteName('#__j2commerce_orderstatuses'))
-                ->whereIn($db->quoteName('orderstatus_name'), $names, ParameterType::STRING);
-            $db->setQuery($query);
-            $rows = $db->loadAssocList() ?: [];
+            $types = [
+                OrderStatusHelper::TYPE_COMPLETE,
+                OrderStatusHelper::TYPE_APPROVED,
+                OrderStatusHelper::TYPE_CANCELLED,
+                OrderStatusHelper::TYPE_SHIPPED,
+                OrderStatusHelper::TYPE_DELIVERED,
+            ];
 
-            // A partial resolution is the dangerous half: a name that drops out is then read
-            // as not-settled, widening what the caller admits. Only a complete set is usable.
-            $ids = \count(array_unique(array_column($rows, 'orderstatus_name'))) === \count($names)
-                ? array_map(static fn (array $row): int => (int) $row['j2commerce_orderstatus_id'], $rows)
-                : [];
+            // A type with no status mapped to it is a partial resolution: that state would be
+            // read as not-settled, widening what the caller admits. Only a complete set is usable.
+            $ids = [];
+
+            foreach ($types as $type) {
+                $typeIds = OrderStatusHelper::idsOfType($type);
+
+                if ($typeIds === []) {
+                    $ids = [];
+                    break;
+                }
+
+                $ids = array_merge($ids, $typeIds);
+            }
         }
 
         return $ids;

@@ -17,6 +17,7 @@ namespace J2Commerce\Component\J2commerce\Api\Controller;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderHistoryHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderPaymentHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
 use J2Commerce\Component\J2commerce\Administrator\Model\OrderModel;
 use Joomla\CMS\Access\Exception\NotAllowed;
 use Joomla\CMS\Language\Text;
@@ -179,9 +180,14 @@ class OrderfulfilmentController extends J2CommerceApiController
             throw new Save(Text::_('COM_J2COMMERCE_API_LABEL_ORDER_CLOSED'), 409);
         }
 
-        $closedStates = ['J2COMMERCE_NEW', 'J2COMMERCE_FAILED', 'J2COMMERCE_CANCELLED'];
+        // The Status Type decides, so a merchant's own Failed or Cancelled status is closed too.
+        // A status with no type falls back to the seeded names.
+        $stateType = OrderStatusHelper::getType((int) ($order->order_state_id ?? 0));
+        $isClosed  = $stateType !== null
+            ? \in_array($stateType, [OrderStatusHelper::TYPE_NEW, OrderStatusHelper::TYPE_FAILED, OrderStatusHelper::TYPE_CANCELLED], true)
+            : \in_array((string) ($order->orderstatus_name ?? ''), ['J2COMMERCE_NEW', 'J2COMMERCE_FAILED', 'J2COMMERCE_CANCELLED'], true);
 
-        if (\in_array((string) ($order->orderstatus_name ?? ''), $closedStates, true)) {
+        if ($isClosed) {
             throw new Save(Text::_('COM_J2COMMERCE_API_LABEL_ORDER_CLOSED'), 409);
         }
 
