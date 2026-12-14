@@ -16,6 +16,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\SampleDataHelper;
 use Joomla\CMS\Event\Plugin\AjaxEvent;
 use Joomla\CMS\Event\SampleData\GetOverviewEvent;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\Plugin\CMSPlugin;
 use Joomla\CMS\Session\Session;
 use Joomla\Database\DatabaseAwareTrait;
@@ -44,7 +45,7 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
 
     public function onSampledataGetOverview(GetOverviewEvent $event): void
     {
-        if (!$this->getApplication()->getIdentity()->authorise('core.manage', 'com_j2commerce')) {
+        if (!$this->getApplication()->getIdentity()->authorise('core.admin', 'com_j2commerce')) {
             return;
         }
 
@@ -67,7 +68,7 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        if (!$this->getApplication()->getIdentity()->authorise('core.manage', 'com_j2commerce')) {
+        if (!$this->getApplication()->getIdentity()->authorise('core.admin', 'com_j2commerce')) {
             $response            = [];
             $response['success'] = false;
             $response['message'] = Text::_('JERROR_ALERTNOAUTHOR');
@@ -94,9 +95,11 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
 
             $event->addResult($response);
         } catch (\Throwable $e) {
+            Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
+
             $response            = [];
             $response['success'] = false;
-            $response['message'] = Text::sprintf('PLG_SAMPLEDATA_J2COMMERCE_STEP_FAILED', 1, $e->getMessage());
+            $response['message'] = Text::sprintf('PLG_SAMPLEDATA_J2COMMERCE_STEP_FAILED', 1, Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
 
             $event->addResult($response);
         }
