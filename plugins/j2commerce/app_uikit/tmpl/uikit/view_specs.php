@@ -71,13 +71,13 @@ $productfilters = $this->product->productfilters ?? [];
             </td>
             <td class="uk-text-right">
             <span class="product-dimensions">
-                <?php echo LengthHelper::formatDimensions(
+                <?php echo $this->escape(LengthHelper::formatDimensions(
                     $length,
                     $width,
                     $height,
                     $variant->length_title,
                     (int) ($variant->length_class_id ?? 0)
-                ); ?>
+                )); ?>
             </span>
             </td>
         </tr>
@@ -89,11 +89,11 @@ $productfilters = $this->product->productfilters ?? [];
             </td>
             <td class="uk-text-right">
             <span class="product-weight">
-                <?php echo WeightHelper::formatValue(
+                <?php echo $this->escape(WeightHelper::formatValue(
                     $weight,
                     $variant->weight_title,
                     (int) ($variant->weight_class_id ?? 0)
-                ); ?>
+                )); ?>
             </span>
             </td>
         </tr>

@@ -41,13 +41,13 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
             <span class="product-dimensions">
                 <?php if (isset($this->product->variant) && !empty($this->product->variant)) : ?>
                     <?php if ($this->product->variant->length && $this->product->variant->height && $this->product->variant->width) : ?>
-                        <?php echo LengthHelper::formatDimensions(
+                        <?php echo $this->escape(LengthHelper::formatDimensions(
                             $this->product->variant->length,
                             $this->product->variant->width,
                             $this->product->variant->height,
                             $this->product->variant->length_title,
                             (int) ($this->product->variant->length_class_id ?? 0)
-                        ); ?>
+                        )); ?>
                     <?php endif; ?>
                 <?php else : ?>
                     <?php echo Text::_('COM_J2COMMERCE_EMPTY_DASHES'); ?>
@@ -63,11 +63,11 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
             <span class="product-weight">
                 <?php if (isset($this->product->variant) && !empty($this->product->variant)) : ?>
                     <?php if ($this->product->variant->weight) : ?>
-                        <?php echo WeightHelper::formatValue(
+                        <?php echo $this->escape(WeightHelper::formatValue(
                             $this->product->variant->weight,
                             $this->product->variant->weight_title,
                             (int) ($this->product->variant->weight_class_id ?? 0)
-                        ); ?>
+                        )); ?>
                     <?php endif; ?>
                 <?php else : ?>
                     <?php echo Text::_('COM_J2COMMERCE_EMPTY_DASHES'); ?>
