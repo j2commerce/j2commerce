@@ -24,16 +24,19 @@ $hasShortDesc = $this->params->get('item_show_sdesc', 1) && !empty(trim(strip_ta
 $hasLongDesc  = $this->params->get('item_show_ldesc', 1) && !empty(trim(strip_tags($this->product->product_long_desc ?? '')));
 $hasDescription = $hasShortDesc || $hasLongDesc;
 $set_specification_active = !$hasDescription;
+// One level below the product title, or h2 when the title is hidden.
+$titleLevel = $this->params->get('item_show_title', 1) ? max(1, (int) $this->params->get('item_title_headertag', 2)) : 1;
+$headingTag = 'h' . min(6, $titleLevel + 1);
 ?>
 <?php echo J2CommerceHelper::plugin()->eventWithHtml('BeforeProductContent', [$this->product, J2CommerceHelper::utilities()->getContext('view_content')])->getArgument('html', ''); ?>
 <div class="accordion mt-5" id="j2CommerceAccordion">
     <?php if($hasDescription):?>
         <div class="accordion-item border-0 mb-2">
-            <div class="accordion-header fs-4" id="headingDescription">
+            <<?php echo $headingTag; ?> class="accordion-header fs-4 lh-base" id="headingDescription">
                 <button type="button" class="accordion-button" data-bs-toggle="collapse" data-bs-target="#description" aria-expanded="true" aria-controls="description">
                     <span class="underline-effect text-capitalize me-2 fs-6 fw-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_DESCRIPTION')?></span>
                 </button>
-            </div>
+            </<?php echo $headingTag; ?>>
             <div class="accordion-collapse collapse show" id="description" aria-labelledby="headingDescription" data-bs-parent="#j2CommerceAccordion">
                 <div class="accordion-body pt-4 px-1 fs-sm">
                     <?php echo $this->loadTemplate('ldesc'); ?>
@@ -43,11 +46,11 @@ $set_specification_active = !$hasDescription;
     <?php endif;?>
     <?php if($this->params->get('item_show_product_specification', 0)):?>
         <div class="accordion-item border-0 mb-2">
-            <div class="accordion-header fs-4" id="headingSpecs">
+            <<?php echo $headingTag; ?> class="accordion-header fs-4 lh-base" id="headingSpecs">
                 <button type="button" class="accordion-button<?php echo $set_specification_active ? '' : ' collapsed'; ?>" data-bs-toggle="collapse" data-bs-target="#specs" aria-expanded="<?php echo $set_specification_active ? 'true' : 'false'; ?>" aria-controls="specs">
                     <span class="underline-effect text-capitalize me-2 fs-6 fw-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_SPECIFICATIONS')?></span>
                 </button>
-            </div>
+            </<?php echo $headingTag; ?>>
             <div class="accordion-collapse collapse <?php echo isset($set_specification_active) && $set_specification_active ? 'show' : '';?>" id="specs" aria-labelledby="headingSpecs" data-bs-parent="#j2CommerceAccordion">
                 <div class="accordion-body pt-4 px-1 fs-sm">
                     <?php echo $this->loadTemplate('specs'); ?>
@@ -57,11 +60,11 @@ $set_specification_active = !$hasDescription;
     <?php endif;?>
     <?php if($this->params->get('item_show_product_filters') && !empty($productfilters)):?>
         <div class="accordion-item border-0">
-            <div class="accordion-header fs-4" id="headingFilters">
+            <<?php echo $headingTag; ?> class="accordion-header fs-4 lh-base" id="headingFilters">
                 <button type="button" class="accordion-button collapsed" data-bs-toggle="collapse" data-bs-target="#filters" aria-expanded="false" aria-controls="filters">
                     <span class="underline-effect text-capitalize me-2 fs-6 fw-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_FILTERS')?></span>
                 </button>
-            </div>
+            </<?php echo $headingTag; ?>>
             <div class="accordion-collapse collapse" id="filters" aria-labelledby="headingFilters" data-bs-parent="#j2CommerceAccordion">
                 <div class="accordion-body pt-4 px-1">
                     <?php foreach ($productfilters as $group) : ?>
