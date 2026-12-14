@@ -19,6 +19,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\CartHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CartOrder;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
+use J2Commerce\Component\J2commerce\Administrator\Table\CouponTable;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\Form;
@@ -216,6 +217,9 @@ class CouponModel extends AdminModel
             if (isset($item->valid_to) && ($item->valid_to === '0000-00-00 00:00:00' || $item->valid_to === null)) {
                 $item->valid_to = '';
             }
+
+            // The form shows its default for a name it does not offer, and the next save would store that default.
+            $item->value_type = CouponTable::EARLIER_TYPES[$item->value_type ?? ''] ?? $item->value_type ?? 'fixed_cart';
         }
 
         return $item;

@@ -29,6 +29,16 @@ class CouponTable extends Table
 {
     use ReportsCaughtExceptionTrait;
 
+    /** Earlier names of the four discount types on the coupon form; sql/updates 6.7.1-2026-12-14-1 corrects stored ones. */
+    public const EARLIER_TYPES = [
+        'percentage'          => 'percentage_cart',
+        'percent'             => 'percentage_cart',
+        'percentage_discount' => 'percentage_cart',
+        'percent_product'     => 'percentage_product',
+        'fixed'               => 'fixed_cart',
+        'fixed_amount'        => 'fixed_cart',
+    ];
+
     /**
      * Constructor.
      *
@@ -191,6 +201,8 @@ class CouponTable extends Table
         if (empty($this->value_type)) {
             $this->value_type = 'fixed_cart';
         }
+
+        $this->value_type = self::EARLIER_TYPES[$this->value_type] ?? $this->value_type;
 
         // Set default empty strings for text fields that cannot be null
         if (!isset($this->product_category)) {
