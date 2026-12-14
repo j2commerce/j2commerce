@@ -19,13 +19,15 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
 /**
  * Helper function to pluralize length unit titles
  *
- * @param   float   $value  The numeric value
- * @param   string  $title  The unit title (e.g., "Inch", "Centimeter")
+ * @param   float    $value  The numeric value
+ * @param   ?string  $title  The unit title (e.g., "Inch", "Centimeter"), null when the variant has no unit
  *
  * @return  string  The pluralized unit title
  */
-$pluralizeLengthUnit = static function (float $value, string $title): string {
-    if ($value <= 1) {
+$pluralizeLengthUnit = static function (float $value, ?string $title): string {
+    $title ??= '';
+
+    if ($value <= 1 || $title === '') {
         return $title;
     }
 
@@ -40,13 +42,15 @@ $pluralizeLengthUnit = static function (float $value, string $title): string {
 /**
  * Helper function to pluralize weight unit titles
  *
- * @param   float   $value  The numeric value
- * @param   string  $title  The unit title (e.g., "Pound", "Kilogram")
+ * @param   float    $value  The numeric value
+ * @param   ?string  $title  The unit title (e.g., "Pound", "Kilogram"), null when the variant has no unit
  *
  * @return  string  The pluralized unit title
  */
-$pluralizeWeightUnit = static function (float $value, string $title): string {
-    return $value > 1 ? $title . 's' : $title;
+$pluralizeWeightUnit = static function (float $value, ?string $title): string {
+    $title ??= '';
+
+    return $value > 1 && $title !== '' ? $title . 's' : $title;
 };
 
 ?>

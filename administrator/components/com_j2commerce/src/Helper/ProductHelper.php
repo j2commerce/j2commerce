@@ -1613,12 +1613,26 @@ class ProductHelper
                 ->select([
                     $db->quoteName('q.quantity'),
                     $db->quoteName('q.j2commerce_productquantity_id'),
+                    $db->quoteName('w.weight_title'),
+                    $db->quoteName('w.weight_unit'),
+                    $db->quoteName('l.length_title'),
+                    $db->quoteName('l.length_unit'),
                 ])
                 ->from($db->quoteName('#__j2commerce_variants', 'a'))
                 ->join(
                     'LEFT',
                     $db->quoteName('#__j2commerce_productquantities', 'q'),
                     $db->quoteName('a.j2commerce_variant_id') . ' = ' . $db->quoteName('q.variant_id')
+                )
+                ->join(
+                    'LEFT',
+                    $db->quoteName('#__j2commerce_weights', 'w'),
+                    $db->quoteName('a.weight_class_id') . ' = ' . $db->quoteName('w.j2commerce_weight_id')
+                )
+                ->join(
+                    'LEFT',
+                    $db->quoteName('#__j2commerce_lengths', 'l'),
+                    $db->quoteName('a.length_class_id') . ' = ' . $db->quoteName('l.j2commerce_length_id')
                 )
                 ->where($db->quoteName('a.j2commerce_variant_id') . ' = :variantId')
                 // $productId was accepted but never applied. product_optionvalue_ids is a bare
