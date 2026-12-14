@@ -43,7 +43,7 @@ $set_specification_active = !$hasDescription;
     <?php if($this->params->get('item_show_product_specification')):?>
         <div class="accordion-item">
             <div class="accordion-header fs-4" id="headingSpecs">
-                <button type="button" class="accordion-button" data-bs-toggle="collapse" data-bs-target="#specs" aria-expanded="false" aria-controls="specs">
+                <button type="button" class="accordion-button<?php echo $set_specification_active ? '' : ' collapsed'; ?>" data-bs-toggle="collapse" data-bs-target="#specs" aria-expanded="<?php echo $set_specification_active ? 'true' : 'false'; ?>" aria-controls="specs">
                     <span class="underline-effect text-capitalize me-2 fs-6 fw-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_SPECIFICATIONS')?></span>
                 </button>
             </div>
