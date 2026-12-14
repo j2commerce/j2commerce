@@ -1183,13 +1183,13 @@ const J2Commerce = {
         // Dimensions
         if (response.dimensions) {
             const dims = product.querySelector('.product-dimensions');
-            if (dims) dims.replaceChildren(this.parseHtmlFragment(response.dimensions));
+            if (dims) dims.textContent = response.dimensions;
         }
 
         // Weight
         if (response.weight) {
             const weight = product.querySelector('.product-weight');
-            if (weight) weight.replaceChildren(this.parseHtmlFragment(response.weight));
+            if (weight) weight.textContent = response.weight;
         }
 
         // Main image — skip legacy swap if variant gallery handled by Swiper

@@ -83,7 +83,7 @@ $pluralizeWeightUnit = static function (float $value, string $title): string {
                     <span class="filter-group-name fw-semibold text-dark"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_LENGTH'); ?>:</span>
                     <span class="d-block flex-grow-1 border-bottom border-dashed px-1 mt-2 mx-2"></span>
                     <span class="text-dark-emphasis fw-normal fs-xs text-end product-length">
-                        <?php echo LengthHelper::formatValue($length) . ' ' . $pluralizeLengthUnit($length, $this->item->variant->length_title); ?>
+                        <?php echo $this->escape(LengthHelper::formatValue($length) . ' ' . $pluralizeLengthUnit($length, $this->item->variant->length_title)); ?>
                     </span>
                 </li>
             <?php endif; ?>
@@ -92,7 +92,7 @@ $pluralizeWeightUnit = static function (float $value, string $title): string {
                     <span class="filter-group-name fw-semibold text-dark"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_WIDTH'); ?>:</span>
                     <span class="d-block flex-grow-1 border-bottom border-dashed px-1 mt-2 mx-2"></span>
                     <span class="text-dark-emphasis fw-normal fs-xs text-end product-width">
-                        <?php echo LengthHelper::formatValue($width) . ' ' . $pluralizeLengthUnit($width, $this->item->variant->length_title); ?>
+                        <?php echo $this->escape(LengthHelper::formatValue($width) . ' ' . $pluralizeLengthUnit($width, $this->item->variant->length_title)); ?>
                     </span>
                 </li>
             <?php endif; ?>
@@ -101,7 +101,7 @@ $pluralizeWeightUnit = static function (float $value, string $title): string {
                     <span class="filter-group-name fw-semibold text-dark"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_HEIGHT'); ?>:</span>
                     <span class="d-block flex-grow-1 border-bottom border-dashed px-1 mt-2 mx-2"></span>
                     <span class="text-dark-emphasis fw-normal fs-xs text-end product-height">
-                        <?php echo LengthHelper::formatValue($height) . ' ' . $pluralizeLengthUnit($height, $this->item->variant->length_title); ?>
+                        <?php echo $this->escape(LengthHelper::formatValue($height) . ' ' . $pluralizeLengthUnit($height, $this->item->variant->length_title)); ?>
                     </span>
                 </li>
             <?php endif; ?>
@@ -110,7 +110,7 @@ $pluralizeWeightUnit = static function (float $value, string $title): string {
                     <span class="filter-group-name fw-semibold text-dark"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_WEIGHT'); ?>:</span>
                     <span class="d-block flex-grow-1 border-bottom border-dashed px-1 mt-2 mx-2"></span>
                     <span class="text-dark-emphasis fw-normal fs-xs text-end product-weight">
-                        <?php echo WeightHelper::formatValue($weight) . ' ' . $pluralizeWeightUnit($weight, $this->item->variant->weight_title); ?>
+                        <?php echo $this->escape(WeightHelper::formatValue($weight) . ' ' . $pluralizeWeightUnit($weight, $this->item->variant->weight_title)); ?>
                     </span>
                 </li>
             <?php endif; ?>

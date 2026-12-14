@@ -299,13 +299,13 @@ const J2CommerceFlexivariable = {
         // Dimensions
         if (response.dimensions) {
             const dimensionsEl = productContainer.querySelector('.product-dimensions');
-            if (dimensionsEl) this.setHtml(dimensionsEl, response.dimensions);
+            if (dimensionsEl) dimensionsEl.textContent = response.dimensions;
         }
 
         // Weight
         if (response.weight) {
             const weightEl = productContainer.querySelector('.product-weight');
-            if (weightEl) this.setHtml(weightEl, response.weight);
+            if (weightEl) weightEl.textContent = response.weight;
         }
 
         // Variant ID — update hidden field from server response
