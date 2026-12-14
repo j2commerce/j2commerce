@@ -32,7 +32,9 @@ use Joomla\CMS\Event\Model\AfterSaveEvent;
 use Joomla\CMS\Event\Model\BeforeSaveEvent;
 use Joomla\CMS\Event\Model\PrepareFormEvent;
 use Joomla\CMS\Factory;
+use Joomla\CMS\Form\Field\SubformField;
 use Joomla\CMS\Form\Form;
+use Joomla\CMS\Form\FormFactoryInterface;
 use Joomla\CMS\Language\Multilanguage;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Log\Log;
@@ -58,6 +60,8 @@ use Joomla\Registry\Registry;
 final class J2Commerce extends CMSPlugin implements SubscriberInterface
 {
     use DatabaseAwareTrait;
+
+    private const TEXT_FILTER = 'ComponentHelper::filterText';
 
     /**
      * Auto-load plugin language files.
@@ -2440,6 +2444,8 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
             // Use ProductService directly (same pattern as ProductController and ProductHelper)
             $productService = new ProductService();
 
+            $data->params = $this->filterAppParams($data->params ?? []);
+
             // Save the product using the behavior system
             // The ProductService will:
             // 1. Get the appropriate behavior based on product_type
@@ -2456,12 +2462,86 @@ final class J2Commerce extends CMSPlugin implements SubscriberInterface
             $data->j2commerce_product_id = $productId;
 
             return true;
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
 
             $this->getApplication()->enqueueMessage(Text::_('COM_J2COMMERCE_ERROR_OCCURRED'), 'error');
             return false;
         }
+    }
+
+    /** The posted app params with Joomla's text filters applied to the fields that declare them in the app's product form. */
+    private function filterAppParams(mixed $params): array
+    {
+        $params = json_decode(\is_string($params) ? $params : (string) json_encode($params), true);
+
+        if (!\is_array($params) || !$params) {
+            return [];
+        }
+
+        $factory = Factory::getContainer()->get(FormFactoryInterface::class);
+
+        // Read from disk rather than from the product form event, which skips disabled apps and runs each app's display code.
+        foreach (glob(JPATH_PLUGINS . '/j2commerce/*/forms/*.xml') ?: [] as $file) {
+            if (!str_contains((string) file_get_contents($file), self::TEXT_FILTER)) {
+                continue;
+            }
+
+            // Subforms are cached by a name that includes the control, so each file needs a control of its own.
+            $name = 'appfilter_' . basename(\dirname($file, 2)) . '_' . basename($file, '.xml');
+            $form = $factory->createForm($name, ['control' => $name]);
+
+            if (!$form->loadFile($file, false)) {
+                throw new \RuntimeException('Unreadable app form: ' . $name);
+            }
+
+            $params = $this->filterTextFields($form, $params);
+        }
+
+        return $params;
+    }
+
+    private function filterTextFields(Form $form, array $values): array
+    {
+        foreach ($form->getFieldset() as $field) {
+            $target = &$values;
+
+            foreach (explode('.', ltrim($field->group . '.' . $field->fieldname, '.')) as $key) {
+                if (!\is_array($target) || !isset($target[$key])) {
+                    unset($target);
+
+                    continue 2;
+                }
+
+                $target = &$target[$key];
+            }
+
+            if ($field instanceof SubformField) {
+                $rows = \is_string($target) ? json_decode($target, true) : $target;
+
+                if (\is_array($rows)) {
+                    // A repeatable field can also hold one flat row, so its own level is filtered as a row too.
+                    $subForm = $field->loadSubForm();
+                    $rows    = $this->filterTextFields($subForm, $rows);
+
+                    if ($field->multiple) {
+                        $rows = array_map(fn (mixed $row): mixed => \is_array($row) ? $this->filterTextFields($subForm, $row) : $row, $rows);
+                    }
+
+                    $target = \is_string($target) ? json_encode($rows) : $rows;
+                }
+            } elseif (str_ends_with((string) $field->getAttribute('filter'), self::TEXT_FILTER)) {
+                $text = [$target];
+                array_walk_recursive($text, static function (mixed &$value): void {
+                    $value = \is_string($value) ? ComponentHelper::filterText($value) : $value;
+                });
+                $target = $text[0];
+            }
+
+            unset($target);
+        }
+
+        return $values;
     }
 
     /**
