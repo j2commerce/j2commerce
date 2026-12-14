@@ -444,10 +444,22 @@ CREATE TABLE IF NOT EXISTS `#__j2commerce_geocode_cache` (
   `address_text` varchar(500) NOT NULL DEFAULT '',
   `latitude` decimal(10,7) NOT NULL,
   `longitude` decimal(10,7) NOT NULL,
+  `precision` varchar(20) NOT NULL DEFAULT '',
+  `source` varchar(50) NOT NULL DEFAULT '',
   `created` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
  PRIMARY KEY (`id`),
  UNIQUE KEY `idx_address_hash` (`address_hash`),
  KEY `idx_created` (`created`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 DEFAULT COLLATE=utf8mb4_unicode_ci;
+
+-- --------------------------------------------------------
+-- Table structure for table `#__j2commerce_geocode_throttle`
+-- --------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS `#__j2commerce_geocode_throttle` (
+  `service` varchar(50) NOT NULL,
+  `next_slot` bigint NOT NULL DEFAULT 0 COMMENT 'Next free request time, Unix time in microseconds',
+ PRIMARY KEY (`service`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 DEFAULT COLLATE=utf8mb4_unicode_ci;
 
 -- --------------------------------------------------------

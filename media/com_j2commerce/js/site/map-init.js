@@ -75,6 +75,19 @@ document.addEventListener('DOMContentLoaded', function () {
 
         const marker = L.marker([lat, lng], { keyboard: false, interactive: false, alt: '' }).addTo(map);
 
+        // An approximate match says so in visible text, which also replaces the street address as the map's name.
+        if (mapConfig.note) {
+            const note = document.createElement('p');
+
+            note.id          = mapId + '-note';
+            // One script serves both template families, so the note carries Bootstrap and UIkit classes.
+            note.className   = 'j2c-map__note small mt-2 mb-0 uk-text-small uk-margin-small-top uk-margin-remove-bottom';
+            note.textContent = mapConfig.note;
+            container.after(note);
+            container.removeAttribute('aria-label');
+            container.setAttribute('aria-labelledby', note.id);
+        }
+
         // Fix rendering issues in hidden/tabbed containers
         setTimeout(function () {
             map.invalidateSize();
