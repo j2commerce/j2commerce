@@ -50,26 +50,5 @@ $headingTag = 'h' . min(6, $titleLevel + 1);
             </div>
         </li>
     <?php endif; ?>
-    <?php if ($this->params->get('item_show_product_filters') && !empty($productfilters)) : ?>
-        <li>
-            <<?php echo $headingTag; ?> class="uk-margin-remove">
-                <a class="uk-accordion-title" href="#">
-                    <span class="uk-text-capitalize uk-text-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_FILTERS'); ?></span>
-                </a>
-            </<?php echo $headingTag; ?>>
-            <div class="uk-accordion-content">
-                <?php foreach ($productfilters as $group) : ?>
-                    <div class="uk-margin-small-bottom">
-                        <h6 class="uk-text-bold uk-margin-small-bottom"><?php echo htmlspecialchars($group['group_name'], ENT_QUOTES, 'UTF-8'); ?></h6>
-                        <div class="uk-flex uk-flex-wrap" style="gap:.5rem;">
-                            <?php foreach ($group['filters'] as $filter) : ?>
-                                <span class="uk-label"><?php echo htmlspecialchars($filter->filter_name, ENT_QUOTES, 'UTF-8'); ?></span>
-                            <?php endforeach; ?>
-                        </div>
-                    </div>
-                <?php endforeach; ?>
-            </div>
-        </li>
-    <?php endif; ?>
     <?php echo J2CommerceHelper::plugin()->eventWithHtml('AfterRenderingTab', [$this->product, $this->context]); ?>
 </ul>

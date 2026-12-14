@@ -58,29 +58,6 @@ $headingTag = 'h' . min(6, $titleLevel + 1);
             </div>
         </div>
     <?php endif;?>
-    <?php if($this->params->get('item_show_product_filters') && !empty($productfilters)):?>
-        <div class="accordion-item border-0">
-            <<?php echo $headingTag; ?> class="accordion-header fs-4 lh-base" id="headingFilters">
-                <button type="button" class="accordion-button collapsed" data-bs-toggle="collapse" data-bs-target="#filters" aria-expanded="false" aria-controls="filters">
-                    <span class="underline-effect text-capitalize me-2 fs-6 fw-bold"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_FILTERS')?></span>
-                </button>
-            </<?php echo $headingTag; ?>>
-            <div class="accordion-collapse collapse" id="filters" aria-labelledby="headingFilters" data-bs-parent="#j2CommerceAccordion">
-                <div class="accordion-body pt-4 px-1">
-                    <?php foreach ($productfilters as $group) : ?>
-                        <div class="mb-3">
-                            <h6 class="fw-bold mb-2"><?php echo htmlspecialchars($group['group_name'], ENT_QUOTES, 'UTF-8'); ?></h6>
-                            <div class="d-flex flex-wrap gap-2">
-                                <?php foreach ($group['filters'] as $filter) : ?>
-                                    <span class="badge bg-light text-dark border"><?php echo htmlspecialchars($filter->filter_name, ENT_QUOTES, 'UTF-8'); ?></span>
-                                <?php endforeach; ?>
-                            </div>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-            </div>
-        </div>
-    <?php endif;?>
     <?php echo J2CommerceHelper::plugin()->eventWithHtml('AfterRenderingTab', [$this->product, $this->context]); ?>
 </div>
 
