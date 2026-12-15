@@ -16,6 +16,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\ImageHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
 use J2Commerce\Plugin\System\J2Commerce\Helper\LeafletMapHelper;
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
@@ -44,16 +45,28 @@ $fmt = static function (float $amount) use ($currencyCode, $currencyValue): stri
 $isCancelled = ($paction === 'cancel');
 
 // Status tier drives the confirmation banner. The order state determines whether
-// the customer actually completed payment — never assume success.
-//   success : Confirmed(1), Shipped(7), Delivered(8), Scheduled(9)
-//   pending : Processed(2), Pending(4) — received, awaiting payment confirmation
-//   failed  : Failed(3), New(5), unknown — payment not completed
-$orderStateId = (int) ($order->order_state_id ?? 0);
-$statusTier   = $isCancelled ? 'cancelled' : match ($orderStateId) {
-    1, 7, 8, 9 => 'success',
-    2, 4       => 'pending',
-    default    => 'failed',
+// the customer actually completed payment — never assume success. Tiers come from the
+// Status Type set on the order status (ids are install-dependent, so custom statuses
+// such as "Paid by PayPal" are classified by their type, not by id):
+//   success : Paid (complete), Shipped, Delivered
+//   pending : Open, Approved — received, awaiting payment confirmation
+//   failed  : New, Failed, Refunded — payment not completed
+// A status with no type, or with a plugin-registered type, falls back to the legacy core ids.
+$orderStateId   = (int) ($order->order_state_id ?? 0);
+$orderStateType = OrderStatusHelper::getType($orderStateId);
+$statusTier     = $isCancelled ? 'cancelled' : match (true) {
+    $orderStateType === OrderStatusHelper::TYPE_CANCELLED => 'cancelled',
+    $orderStateType === OrderStatusHelper::TYPE_APPROVED,
+    $orderStateType === OrderStatusHelper::TYPE_OPEN      => 'pending',
+    OrderStatusHelper::isFinalized($orderStateType)       => 'success',
+    $orderStateType !== null && isset(OrderStatusHelper::TYPES[$orderStateType]) => 'failed',
+    \in_array($orderStateId, [1, 7, 8, 9], true)          => 'success',
+    \in_array($orderStateId, [2, 4], true)                => 'pending',
+    default                                               => 'failed',
 };
+
+// A status whose type is Cancelled lays the page out like a cancelled checkout.
+$isCancelled = $isCancelled || $statusTier === 'cancelled';
 
 $tierAlertClass = match ($statusTier) {
     'success' => 'alert-success',
