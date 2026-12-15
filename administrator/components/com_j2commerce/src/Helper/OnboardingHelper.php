@@ -517,6 +517,30 @@ class OnboardingHelper
         return (int) $db->setQuery($query)->loadResult() > 0;
     }
 
+    /**
+     * Whether a zone is an enabled zone of the given country.
+     *
+     * Same enabled-zone rule as the zone list the wizard loads, so a zone the form
+     * could not have offered for that country is not accepted.
+     */
+    public static function zoneBelongsToCountry(int $zoneId, int $countryId, DatabaseInterface $db): bool
+    {
+        if ($zoneId <= 0 || $countryId <= 0) {
+            return false;
+        }
+
+        $query = $db->getQuery(true)
+            ->select('COUNT(*)')
+            ->from($db->quoteName('#__j2commerce_zones'))
+            ->where($db->quoteName('j2commerce_zone_id') . ' = :zone_id')
+            ->where($db->quoteName('country_id') . ' = :country_id')
+            ->where($db->quoteName('enabled') . ' = 1')
+            ->bind(':zone_id', $zoneId, ParameterType::INTEGER)
+            ->bind(':country_id', $countryId, ParameterType::INTEGER);
+
+        return (int) $db->setQuery($query)->loadResult() > 0;
+    }
+
     private static function getZoneName(int $zoneId, DatabaseInterface $db): string
     {
         $query = $db->getQuery(true)

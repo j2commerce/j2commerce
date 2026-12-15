@@ -307,10 +307,16 @@ class OnboardingController extends BaseController
         }
 
         // A country with zones needs one, as the form requires. Without it the default
-        // geozone would silently widen to the whole country.
-        $db = $this->getDb();
+        // geozone would silently widen to the whole country. A zone that is given must
+        // belong to the chosen country, or the geozone rule would pair the two wrongly.
+        $db     = $this->getDb();
+        $zoneId = (int) $config['zone_id'];
 
-        if ((int) $config['zone_id'] <= 0 && OnboardingHelper::countryHasZones($countryId, $db)) {
+        if ($zoneId <= 0 && OnboardingHelper::countryHasZones($countryId, $db)) {
+            throw new \InvalidArgumentException(Text::_('COM_J2COMMERCE_ONBOARDING_ERR_REQUIRED'));
+        }
+
+        if ($zoneId > 0 && !OnboardingHelper::zoneBelongsToCountry($zoneId, $countryId, $db)) {
             throw new \InvalidArgumentException(Text::_('COM_J2COMMERCE_ONBOARDING_ERR_REQUIRED'));
         }
 
