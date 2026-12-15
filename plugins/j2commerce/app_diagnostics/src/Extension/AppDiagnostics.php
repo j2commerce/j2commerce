@@ -437,6 +437,25 @@ final class AppDiagnostics extends CMSPlugin implements SubscriberInterface
     }
 
     /**
+     * Whether checkout can resolve the status a new order starts in: OrderTable::check() needs
+     * exactly one status typed New, or failing that the core New row carrying that type. Read-only.
+     *
+     * @return  array{ok: bool, problem: string, count: int}
+     */
+    public function getCheckoutStatusInfo(): array
+    {
+        $ids      = OrderStatusHelper::idsOfType(OrderStatusHelper::TYPE_NEW);
+        $resolved = OrderStatusHelper::idOfType(OrderStatusHelper::TYPE_NEW, 'J2COMMERCE_NEW');
+        $ok       = $resolved > 0 && OrderStatusHelper::getType($resolved) === OrderStatusHelper::TYPE_NEW;
+
+        return [
+            'ok'      => $ok,
+            'problem' => $ok ? '' : (\count($ids) > 1 ? 'ambiguous' : 'none'),
+            'count'   => \count($ids),
+        ];
+    }
+
+    /**
      * Get system diagnostic information.
      *
      * @return  array<string, mixed>

@@ -122,6 +122,7 @@ class DiagnosticField extends FormField
 
         $html[] = $maySeeDetail ? $this->renderMailSection() : '';
         $html[] = $maySeeDetail ? $this->renderPaymentRuleSection() : '';
+        $html[] = $maySeeDetail ? $this->renderCheckoutStatusSection() : '';
         $html[] = $maySeeDetail ? $this->renderPaymentStatusSection() : '';
         $html[] = <<<'HTML'
 <script>
@@ -279,6 +280,32 @@ HTML;
         }
 
         $html[] = '</tbody></table></div>';
+
+        return implode("\n", $html);
+    }
+
+    /** Warns when no order status resolves to type New: checkout then fails to create the order. Icon plus words, never colour alone. */
+    private function renderCheckoutStatusSection(): string
+    {
+        $plugin = $this->getDiagnosticsPlugin();
+
+        if ($plugin === null) {
+            return '';
+        }
+
+        $info = $plugin->getCheckoutStatusInfo();
+
+        $html   = [];
+        $html[] = '<h3 class="mt-4">' . Text::_('PLG_J2COMMERCE_APP_DIAGNOSTICS_CHECKOUT_STATUS_HEADING') . '</h3>';
+        $html[] = '<p class="text-body-secondary">' . Text::_('PLG_J2COMMERCE_APP_DIAGNOSTICS_CHECKOUT_STATUS_INTRO') . '</p>';
+
+        if ($info['ok']) {
+            $html[] = '<div class="alert alert-success" id="j2c-diag-checkout-status"><span class="fa-solid fa-circle-check" aria-hidden="true"></span> '
+                . Text::_('PLG_J2COMMERCE_APP_DIAGNOSTICS_CHECKOUT_STATUS_OK') . '</div>';
+        } else {
+            $html[] = '<div class="alert alert-danger" id="j2c-diag-checkout-status" role="alert"><span class="fa-solid fa-triangle-exclamation" aria-hidden="true"></span> '
+                . Text::_('PLG_J2COMMERCE_APP_DIAGNOSTICS_CHECKOUT_STATUS_' . strtoupper($info['problem'])) . '</div>';
+        }
 
         return implode("\n", $html);
     }

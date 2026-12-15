@@ -81,7 +81,17 @@ class OrderTable extends Table
             $newStatusId = OrderStatusHelper::idOfType(OrderStatusHelper::TYPE_NEW, 'J2COMMERCE_NEW');
 
             if (OrderStatusHelper::getType($newStatusId) !== OrderStatusHelper::TYPE_NEW) {
-                $this->setError(Text::sprintf('COM_J2COMMERCE_ERR_FIELD_REQUIRED', Text::_('COM_J2COMMERCE_ORDERSTATUS')));
+                $typedNew = OrderStatusHelper::idsOfType(OrderStatusHelper::TYPE_NEW);
+
+                $this->setError(
+                    Text::sprintf('COM_J2COMMERCE_ERR_FIELD_REQUIRED', Text::_('COM_J2COMMERCE_ORDERSTATUS'))
+                    . \sprintf(
+                        ' (no usable order status of type "new": %d status(es) typed new, core "J2COMMERCE_NEW" row resolved to id %d with type "%s"; set the Type of your new-order status in the Order Statuses list; see the J2Commerce diagnostics)',
+                        \count($typedNew),
+                        $newStatusId,
+                        (string) OrderStatusHelper::getType($newStatusId)
+                    )
+                );
 
                 return false;
             }
