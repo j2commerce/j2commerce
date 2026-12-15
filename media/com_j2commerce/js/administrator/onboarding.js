@@ -270,12 +270,26 @@ document.addEventListener('DOMContentLoaded', () => {
     // Zone loading
     // -------------------------------------------------------------------------
 
+    // A zone is optional only for countries that have none. Whenever that is not
+    // known, the select stays enabled and required, as the server expects.
+    function setZoneRequired(zoneEl, required) {
+        zoneEl.required = required;
+        zoneEl.disabled = !required;
+        if (!required) zoneEl.classList.remove('is-invalid');
+        const star = modal.querySelector('#ob-zone-required');
+        if (star) star.classList.toggle('d-none', !required);
+    }
+
     async function loadZones(countryId, savedZoneId) {
         if (!zoneAjaxUrl || !countryId) return;
         try {
             const url      = `${zoneAjaxUrl}&country_id=${encodeURIComponent(countryId)}&zone_id=${encodeURIComponent(savedZoneId || 0)}`;
             const response = await fetch(url);
-            if (!response.ok) return;
+            if (!response.ok) {
+                const failedEl = modal.querySelector('#ob-zone');
+                if (failedEl) setZoneRequired(failedEl, true);
+                return;
+            }
             const data = await response.json();
             const zoneEl = modal.querySelector('#ob-zone');
             if (zoneEl) {
@@ -293,9 +307,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 } else {
                     zoneEl.selectedIndex = 0;
                 }
+
+                // Countries without states/provinces (e.g. Faroe Islands): zone is optional
+                setZoneRequired(zoneEl, (data.zones || []).length > 0);
             }
         } catch {
-            // Zone loading failure is non-fatal
+            // Zone loading failure is non-fatal: fall back to a required, enabled select
+            const failedEl = modal.querySelector('#ob-zone');
+            if (failedEl) setZoneRequired(failedEl, true);
         }
     }
 
@@ -498,7 +517,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const zone = modal.querySelector('#ob-zone');
-        if (zone) {
+        if (zone && zone.required) {
             if (!zone.value) {
                 zone.classList.add('is-invalid');
                 valid = false;
