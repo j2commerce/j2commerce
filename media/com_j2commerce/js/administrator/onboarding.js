@@ -293,6 +293,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 } else {
                     zoneEl.selectedIndex = 0;
                 }
+
+                // Countries without states/provinces (e.g. Faroe Islands): zone is optional
+                const hasZones = (data.zones || []).length > 0;
+                zoneEl.required = hasZones;
+                zoneEl.disabled = !hasZones;
+                if (!hasZones) zoneEl.classList.remove('is-invalid');
+                const star = modal.querySelector('#ob-zone-required');
+                if (star) star.classList.toggle('d-none', !hasZones);
             }
         } catch {
             // Zone loading failure is non-fatal
@@ -498,7 +506,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         const zone = modal.querySelector('#ob-zone');
-        if (zone) {
+        if (zone && zone.required) {
             if (!zone.value) {
                 zone.classList.add('is-invalid');
                 valid = false;
