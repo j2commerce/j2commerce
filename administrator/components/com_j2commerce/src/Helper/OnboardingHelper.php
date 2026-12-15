@@ -495,6 +495,28 @@ class OnboardingHelper
         return (string) $db->setQuery($query)->loadResult();
     }
 
+    /**
+     * Whether a country has at least one enabled zone (state or province).
+     *
+     * Uses the same enabled-zone rule as the zone list the wizard loads, so the
+     * server requires a zone exactly when the form does.
+     */
+    public static function countryHasZones(int $countryId, DatabaseInterface $db): bool
+    {
+        if ($countryId <= 0) {
+            return false;
+        }
+
+        $query = $db->getQuery(true)
+            ->select('COUNT(*)')
+            ->from($db->quoteName('#__j2commerce_zones'))
+            ->where($db->quoteName('country_id') . ' = :country_id')
+            ->where($db->quoteName('enabled') . ' = 1')
+            ->bind(':country_id', $countryId, ParameterType::INTEGER);
+
+        return (int) $db->setQuery($query)->loadResult() > 0;
+    }
+
     private static function getZoneName(int $zoneId, DatabaseInterface $db): string
     {
         $query = $db->getQuery(true)

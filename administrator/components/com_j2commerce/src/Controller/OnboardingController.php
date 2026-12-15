@@ -306,10 +306,17 @@ class OnboardingController extends BaseController
             throw new \InvalidArgumentException(Text::_('COM_J2COMMERCE_ONBOARDING_ERR_REQUIRED'));
         }
 
+        // A country with zones needs one, as the form requires. Without it the default
+        // geozone would silently widen to the whole country.
+        $db = $this->getDb();
+
+        if ((int) $config['zone_id'] <= 0 && OnboardingHelper::countryHasZones($countryId, $db)) {
+            throw new \InvalidArgumentException(Text::_('COM_J2COMMERCE_ONBOARDING_ERR_REQUIRED'));
+        }
+
         OnboardingHelper::persistConfig($config);
 
         // Sync measurement conversions relative to the selected defaults
-        $db = $this->getDb();
         OnboardingHelper::syncWeights($weightId, $db);
         OnboardingHelper::syncLengths($lengthId, $db);
 
