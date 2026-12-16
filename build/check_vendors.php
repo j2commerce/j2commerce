@@ -169,8 +169,11 @@ echo "\n";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-/** Same digest as check_package_surface.php::vendorHash(): CRLF folded to LF first. */
-/** @param ?list<string> $only  limit to these dest paths; null = every file */
+/**
+ * Same digest as check_package_surface.php::vendorHash(): CRLF folded to LF first.
+ *
+ * @param ?list<string> $only  limit to these dest paths; null = every file
+ */
 function rehashManifest(array $manifest, ?array &$missing = [], ?array $only = null): array
 {
     $missing = [];

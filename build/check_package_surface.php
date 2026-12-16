@@ -164,7 +164,8 @@ function cachedFetch(string $key, string $label, bool $offline, bool $refresh, c
     // Bump CACHE_FORMAT when what a fetch stores changes, so entries an older gate wrote are never read.
     $key   = CACHE_FORMAT . ':' . $key;
     $cache = &cacheData();
-    $hit   = isset($cache[$key]['data'], $cache[$key]['fetched']) ? $cache[$key] : null;
+    // A fetched time that is not an integer, or lies in the future, is not one this script wrote: ignore the entry.
+    $hit   = isset($cache[$key]['data']) && \is_int($cache[$key]['fetched'] ?? null) && $cache[$key]['fetched'] <= time() ? $cache[$key] : null;
 
     if (!$refresh && $hit !== null && (time() - $hit['fetched']) < CACHE_TTL) {
         return ['data' => $hit['data'], 'source' => 'cache (' . date('Y-m-d H:i', $hit['fetched']) . ')'];
@@ -728,13 +729,13 @@ function dependencyInventory(string $root, array $shipRoots): array
 
 // --- advisory matching ------------------------------------------------------
 
-/** Strips the decoration Packagist and composer disagree about. */
 /** A moving branch reference (dev-main, 2.x-dev) or no version at all: nothing an advisory range can order. */
 function isBranchVersion(string $v): bool
 {
     return $v === '' || str_starts_with($v, 'dev-') || str_ends_with($v, '-dev');
 }
 
+/** Strips the decoration Packagist and composer disagree about. */
 function normaliseVersion(string $v): string
 {
     $v = ltrim(trim($v), 'vV');
@@ -876,8 +877,9 @@ function jsVendorInventory(string $root, array $onDisk, array $shipSet, array &$
             $name = (string) ($v['npm'] ?? '');
             $ver  = normaliseVersion((string) ($v['version'] ?? ''));
 
-            if ($name === '' || $ver === '') {
-                finding($findings, 'HIGH', 'unpinned vendored script', $label . ' — ' . ($v['name'] ?? $name ?: '?'), 'no npm name or version is declared, so no advisory range can ever be compared against it', 'record the exact npm package and version in ' . $label, ['lane' => 'manifest']);
+            // OSV answers for one exact version; a range, tag or wildcard would be matched as nothing.
+            if ($name === '' || !preg_match('/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/', $ver)) {
+                finding($findings, 'HIGH', 'unpinned vendored script', $label . ' — ' . ($v['name'] ?? $name ?: '?'), 'no npm name or no exact x.y.z version is declared' . ($ver !== '' ? ' ("' . $ver . '")' : '') . ', so no advisory can be matched against it', 'record the exact npm package and version in ' . $label, ['lane' => 'manifest']);
             } else {
                 $packages[] = ['name' => (string) ($v['name'] ?? $name), 'npm' => $name, 'version' => $ver, 'manifest' => $label];
             }
@@ -1640,9 +1642,21 @@ if ($run('deps')) {
             continue;
         }
 
-        if ($meta['packagist'] !== null) {
-            $inventory[$meta['packagist']] ??= ['version' => $meta['version'], 'source' => $meta['path'] . ' (pinned by hand)'];
+        if ($meta['packagist'] === null) {
+            finding(
+                $findings,
+                'HIGH',
+                'vendored dependency without a package name',
+                $meta['path'],
+                'version ' . $meta['version'] . ' is recorded but no Packagist name, so neither advisory feed can be asked about it',
+                'set the packagist name for this entry in UNMANAGED_VENDORED in this file',
+                ['lane' => 'deps']
+            );
+
+            continue;
         }
+
+        $inventory[$meta['packagist']] ??= ['version' => $meta['version'], 'source' => $meta['path'] . ' (pinned by hand)'];
     }
 
     foreach ($inventory as $name => $meta) {
