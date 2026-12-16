@@ -1,0 +1,169 @@
+{
+    "_comment": "Vendored third-party scripts of lib_j2commerceflow, read by build/check_package_surface.php (OSV.dev advisories). Provenance and licenses: x6/VENDOR.md. sha256 = file bytes with CRLF folded to LF.",
+    "vendors": [
+        {
+            "name": "AntV X6",
+            "npm": "@antv/x6",
+            "version": "2.19.2",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/x6.min.js",
+                    "sha256": "62e3e9a422c4233ccb03a9d8dfbbfd4a1477339fe9ed7209939a645be9475a7a"
+                },
+                {
+                    "dest": "libraries/j2commerceflow/media/css/vendor/x6.css",
+                    "sha256": "cd1af73076567522c0e92edeed1c201aebe4317a65c29932f8cdf8063320f826"
+                }
+            ]
+        },
+        {
+            "name": "AntV X6 history plugin",
+            "npm": "@antv/x6-plugin-history",
+            "version": "2.2.4",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-history.min.js",
+                    "sha256": "d978e5c59b9cc3f10955dd35c8965cc1b2253304821e9a37269eb90022dbe3a5"
+                }
+            ]
+        },
+        {
+            "name": "AntV X6 snapline plugin",
+            "npm": "@antv/x6-plugin-snapline",
+            "version": "2.1.7",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-snapline.min.js",
+                    "sha256": "ebd2b6157c0334f1400b7334fd57d5451730d7383c1bf2a970a46d0970684608"
+                },
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-snapline.css",
+                    "sha256": "7256a3566d624db73d15b2bca41eac808ba9c70681cc82cfeb83290848655cbb"
+                }
+            ]
+        },
+        {
+            "name": "AntV X6 selection plugin",
+            "npm": "@antv/x6-plugin-selection",
+            "version": "2.2.2",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-selection.min.js",
+                    "sha256": "67c05842beeaf86c4c8ba78c951cdd60a7637d9683e976e183d20d438f5af826"
+                },
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-selection.css",
+                    "sha256": "564c68c0e540973c6e49fff501bb4414b76772390e1ef80468e3c6b3dfcdfb6c"
+                }
+            ]
+        },
+        {
+            "name": "AntV X6 keyboard plugin",
+            "npm": "@antv/x6-plugin-keyboard",
+            "version": "2.2.3",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-keyboard.min.js",
+                    "sha256": "122030a47b3ce26d03afad0321bce420eaf296ee814e71a2e2ddd8d613978fb4"
+                }
+            ]
+        },
+        {
+            "name": "AntV X6 minimap plugin",
+            "npm": "@antv/x6-plugin-minimap",
+            "version": "2.0.7",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-minimap.min.js",
+                    "sha256": "a0fee8aeab2d0e83ecd8deb6654800f77dc81ee4b082bd8dfd60d16ec1f9a64c"
+                },
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-minimap.css",
+                    "sha256": "33b395c62971ff4ccb7cc357638b95e2f5318cb1c147d71e3a11dea1e4c48a67"
+                }
+            ]
+        },
+        {
+            "name": "AntV X6 scroller plugin",
+            "npm": "@antv/x6-plugin-scroller",
+            "version": "2.0.10",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-scroller.min.js",
+                    "sha256": "a03eb63c86cf5165ff729699086cabb08abbfd5e2d7343e9bc8affe66a577bec"
+                },
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-scroller.css",
+                    "sha256": "0ff62bd274528365b948fb9fcdedb14521e2c35dd418c887c71dff89ad97e8fc"
+                }
+            ]
+        },
+        {
+            "name": "AntV X6 stencil plugin",
+            "npm": "@antv/x6-plugin-stencil",
+            "version": "2.1.5",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-stencil.min.js",
+                    "sha256": "699c543b042ea87207531011df6eea4035d153d6e3afb7eeb9bd56d780d46382"
+                },
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-stencil.css",
+                    "sha256": "ec0bb933103056fe72360ff742e765514244484dccf23fa97191d21c4d680dc7"
+                }
+            ]
+        },
+        {
+            "name": "AntV X6 dnd plugin",
+            "npm": "@antv/x6-plugin-dnd",
+            "version": "2.1.1",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-dnd.min.js",
+                    "sha256": "d427165e1dd1c62dea6f226482b16630f9bcda36808d8b4f1b1c43a927ec325f"
+                },
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-dnd.css",
+                    "sha256": "9346fe8e7ddc4f70298dd22c115a32daf9f5efa9d65c2c39cb84c3117cf17f1a"
+                }
+            ]
+        },
+        {
+            "name": "AntV X6 export plugin",
+            "npm": "@antv/x6-plugin-export",
+            "version": "2.1.6",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-export.min.js",
+                    "sha256": "a969f758f2cc451fc28dd6654a039c7d4679fc5a1b554a4c46403691d6869b98"
+                }
+            ]
+        },
+        {
+            "name": "AntV X6 transform plugin",
+            "npm": "@antv/x6-plugin-transform",
+            "version": "2.1.8",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-transform.min.js",
+                    "sha256": "bceb1a51871459f432482e1b0ff8936ff89a40d5de36e9503bdbbf1941d54620"
+                },
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/x6/plugins/x6-plugin-transform.css",
+                    "sha256": "5292bb989e38437b72e420ea02a766e21bfcc03abc9e55d4b4a4809706de340b"
+                }
+            ]
+        },
+        {
+            "name": "dagre",
+            "npm": "dagre",
+            "version": "0.8.5",
+            "files": [
+                {
+                    "dest": "libraries/j2commerceflow/media/js/vendor/dagre/dagre.min.js",
+                    "sha256": "62eb9787ccfdbdf4148d4d99d31dbf9ee4770eafee81e637d759b52aac22cd51"
+                }
+            ]
+        }
+    ]
+}

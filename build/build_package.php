@@ -717,17 +717,27 @@ echo "Version: {$version}" . ($releaseVersion !== null ? " [RELEASE]" : "") . "\
 echo "Build Number: " . ($releaseVersion !== null ? 'RELEASE' : $buildNum) . "\n";
 echo "Joomla Root: {$joomlaRoot}\n\n";
 
-passthru('php ' . __DIR__ . '/check_vendors.php --build-check');
+passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/check_vendors.php') . ' --build-check');
+
+// What is in the box: ship set vs git, artifact signatures, and known CVEs in composer packages,
+// vendored JavaScript (OSV.dev) and Joomla core at the declared minimum and latest release (NVD),
+// escalated by CISA KEV.
+// Any CRITICAL or HIGH stops the build; there is no override flag.
+passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/check_package_surface.php') . ' --build-check', $surface);
+
+if ($surface !== 0) {
+    exit(1);
+}
 
 // Products are edited only in their article; a link to the standalone product form fails the build.
-passthru('php ' . __DIR__ . '/check_product_edit_links.php', $productEditLinks);
+passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/check_product_edit_links.php'), $productEditLinks);
 
 if ($productEditLinks !== 0) {
     exit(1);
 }
 
 // Install-time email/invoice seed rows must match the .html presets they are generated from.
-passthru('php ' . __DIR__ . '/generate_template_sql.php --check', $templateSqlDrift);
+passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/generate_template_sql.php') . ' --check', $templateSqlDrift);
 
 if ($templateSqlDrift !== 0) {
     echo "Run: php build/generate_template_sql.php\n";
