@@ -878,7 +878,7 @@ function jsVendorInventory(string $root, array $onDisk, array $shipSet, array &$
             $ver  = normaliseVersion((string) ($v['version'] ?? ''));
 
             // OSV answers for one exact version; a range, tag or wildcard would be matched as nothing.
-            if ($name === '' || !preg_match('/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/', $ver)) {
+            if ($name === '' || !preg_match('/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/D', $ver)) {
                 finding($findings, 'HIGH', 'unpinned vendored script', $label . ' — ' . ($v['name'] ?? $name ?: '?'), 'no npm name or no exact x.y.z version is declared' . ($ver !== '' ? ' ("' . $ver . '")' : '') . ', so no advisory can be matched against it', 'record the exact npm package and version in ' . $label, ['lane' => 'manifest']);
             } else {
                 $packages[] = ['name' => (string) ($v['name'] ?? $name), 'npm' => $name, 'version' => $ver, 'manifest' => $label];
@@ -1046,7 +1046,7 @@ function latestJoomlaRelease(bool $offline, bool $refresh): array
         }
 
         $tags = array_filter(array_map(
-            static fn ($r) => (!($r['prerelease'] ?? true) && !($r['draft'] ?? true) && preg_match('/^\d+\.\d+\.\d+$/', (string) ($r['tag_name'] ?? ''))) ? $r['tag_name'] : null,
+            static fn ($r) => (!($r['prerelease'] ?? true) && !($r['draft'] ?? true) && preg_match('/^\d+\.\d+\.\d+$/D', (string) ($r['tag_name'] ?? ''))) ? $r['tag_name'] : null,
             $list
         ));
         usort($tags, 'version_compare');
