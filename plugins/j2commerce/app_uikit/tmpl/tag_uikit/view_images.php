@@ -81,6 +81,31 @@ if ($this->params->get('item_show_product_additional_image', 1) && !empty($this-
     }
 }
 
+// The active variant's own gallery is shown on first load, as the variant image swap shows it after an option
+// change: one image replaces the first slide, more than one replaces the whole gallery.
+$variantSlides = [];
+
+foreach ($this->product->variant_gallery_images ?? [] as $image) {
+    $imagePath = $platform->getImagePath($image['path']);
+    if (!empty($imagePath)) {
+        $variantSlides[] = [
+            'src'   => $imagePath,
+            'thumb' => $imagePath,
+            'alt'   => $image['alt'],
+        ];
+    }
+}
+
+if ($slides && $variantSlides) {
+    // An image with no alt text keeps the slide's alt (one image) or takes the product name (a gallery)
+    $fallbackAlt = count($variantSlides) > 1 ? $productName : $slides[0]['alt'];
+    foreach ($variantSlides as $i => $slide) {
+        $variantSlides[$i]['alt'] = $slide['alt'] !== '' ? $slide['alt'] : $fallbackAlt;
+    }
+
+    $slides = count($variantSlides) > 1 ? $variantSlides : array_replace($slides, [0 => $variantSlides[0]]);
+}
+
 // A product with no image at all shows the store's Default Product Image, when one is set. It says nothing
 // about this product, so it carries an empty alt.
 if (!$slides && $this->params->get('item_show_product_main_image', 1)) {

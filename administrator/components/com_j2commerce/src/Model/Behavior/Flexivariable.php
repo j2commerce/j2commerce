@@ -810,19 +810,25 @@ class Flexivariable implements ProductApiHandlerInterface
             $paramData     = new Registry($product->variant->params);
             $mainImage     = $paramData->get('variant_main_image', '');
             $isMainAsThumb = (int) $paramData->get('is_main_as_thum', 0);
+            $variantImages = $paramData->get('variant_images', []);
+            $gallery       = (array) (\is_string($variantImages)
+                ? json_decode($variantImages, true)
+                : json_decode(json_encode($variantImages), true));
 
-            // Fall back to first variant_images entry when variant_main_image is not set
-            if (empty($mainImage)) {
-                $variantImages = $paramData->get('variant_images', []);
-                if (!empty($variantImages)) {
-                    $gallery = \is_string($variantImages)
-                        ? (json_decode($variantImages, true) ?? [])
-                        : (array) json_decode(json_encode($variantImages), true);
-                    $firstImage = reset($gallery);
-                    if (!empty($firstImage['path'])) {
-                        $mainImage = $firstImage['path'];
-                    }
+            // The product view renders the active variant's gallery on first load (view_images.php)
+            $product->variant_gallery_images = [];
+            foreach ($gallery as $img) {
+                if (\is_array($img) && \is_string($img['path'] ?? null) && $img['path'] !== '') {
+                    $product->variant_gallery_images[] = [
+                        'path' => $img['path'],
+                        'alt'  => \is_scalar($img['alt_text'] ?? null) ? (string) $img['alt_text'] : '',
+                    ];
                 }
+            }
+
+            // Fall back to the first gallery image when variant_main_image is not set
+            if (empty($mainImage) && $product->variant_gallery_images) {
+                $mainImage = $product->variant_gallery_images[0]['path'];
             }
 
             $product->main_image = !empty($mainImage) ? $mainImage : ($product->main_image ?? '');
