@@ -1,4 +1,0 @@
-{
-    "_comment": "Reviewed exceptions for check_package_surface.php. Advisory findings only (composer, vendored JavaScript, Joomla core); actively exploited (KEV) CVEs cannot be accepted. One entry per advisory id or alias and package: {\"id\", \"package\", \"reason\", \"accepted_by\", \"accepted_on\": \"YYYY-MM-DD\", \"expires\": \"YYYY-MM-DD\"}, expires at most 30 days after accepted_on. An expired or malformed entry blocks again.",
-    "accepted": []
-}

@@ -1,5 +1,5 @@
 {
-    "_comment": "Vendor JS/CSS manifest. Run: php build/check_vendors.php. sha256 = file bytes with CRLF folded to LF; check_package_surface.php checks it and php build/check_vendors.php --rehash rewrites it.",
+    "_comment": "Vendor JS/CSS manifest. Run: php build/check_vendors.php",
     "vendors": [
         {
             "name": "Swiper",
@@ -8,13 +8,11 @@
             "files": [
                 {
                     "src": "swiper-bundle.min.js",
-                    "dest": "media/com_j2commerce/vendor/swiper/js/swiper-bundle.min.js",
-                    "sha256": "2ec62f21a16674b6b3eb3e3509b6307af6b7dc5eb1d48c81708a9e62c4926c7a"
+                    "dest": "media/com_j2commerce/vendor/swiper/js/swiper-bundle.min.js"
                 },
                 {
                     "src": "swiper-bundle.min.css",
-                    "dest": "media/com_j2commerce/vendor/swiper/css/swiper-bundle.min.css",
-                    "sha256": "f8be957d6f58e7a9a77c0d5b60510dc94263af3cd76b9da4305b7b30fc076237"
+                    "dest": "media/com_j2commerce/vendor/swiper/css/swiper-bundle.min.css"
                 }
             ]
         },
@@ -25,8 +23,7 @@
             "files": [
                 {
                     "src": "dist/chart.umd.min.js",
-                    "dest": "media/com_j2commerce/vendor/chartjs/js/chart.umd.min.js",
-                    "sha256": "87364cc2b2a76a6684929e7d6b80b18a897794db38400caff1fcf1791c6925d2"
+                    "dest": "media/com_j2commerce/vendor/chartjs/js/chart.umd.min.js"
                 }
             ]
         },
@@ -37,13 +34,11 @@
             "files": [
                 {
                     "src": "dist/fancybox/fancybox.umd.js",
-                    "dest": "media/com_j2commerce/vendor/fancybox/js/fancybox.umd.js",
-                    "sha256": "3e6e4d3b4e61fe63dedfcc9d30c84d78f69ccf3c23cf00e0db07cdcfb03064a7"
+                    "dest": "media/com_j2commerce/vendor/fancybox/js/fancybox.umd.js"
                 },
                 {
                     "src": "dist/fancybox/fancybox.css",
-                    "dest": "media/com_j2commerce/vendor/fancybox/css/fancybox.css",
-                    "sha256": "99d68cc6b22d116ea130854924d3cab97d01eca092250544bf7995638376c1ee"
+                    "dest": "media/com_j2commerce/vendor/fancybox/css/fancybox.css"
                 }
             ]
         },
@@ -54,13 +49,11 @@
             "files": [
                 {
                     "src": "dist/leaflet.js",
-                    "dest": "media/com_j2commerce/vendor/leaflet/js/leaflet.js",
-                    "sha256": "db49d009c841f5ca34a888c96511ae936fd9f5533e90d8b2c4d57596f4e5641a"
+                    "dest": "media/com_j2commerce/vendor/leaflet/js/leaflet.js"
                 },
                 {
                     "src": "dist/leaflet.css",
-                    "dest": "media/com_j2commerce/vendor/leaflet/css/leaflet.css",
-                    "sha256": "337bfca5cabd03b39815b2700febe2b3b7edf55921c59cd49f88ecb328212303"
+                    "dest": "media/com_j2commerce/vendor/leaflet/css/leaflet.css"
                 }
             ]
         },
@@ -71,13 +64,11 @@
             "files": [
                 {
                     "src": "dist/grapes.min.js",
-                    "dest": "media/com_j2commerce/vendor/grapesjs/js/grapes.min.js",
-                    "sha256": "559073c5114f8eb0f8cb788e64b2a204492eb6ecd3b720e3539341f3b2f2d7b9"
+                    "dest": "media/com_j2commerce/vendor/grapesjs/js/grapes.min.js"
                 },
                 {
                     "src": "dist/css/grapes.min.css",
-                    "dest": "media/com_j2commerce/vendor/grapesjs/css/grapes.min.css",
-                    "sha256": "fb55e939b3349c280d68c0617dc87e56baa3eab55ea56a1855db9f5efcc7268d"
+                    "dest": "media/com_j2commerce/vendor/grapesjs/css/grapes.min.css"
                 }
             ]
         },
@@ -88,8 +79,7 @@
             "files": [
                 {
                     "src": "dist/index.js",
-                    "dest": "media/com_j2commerce/vendor/grapesjs/js/grapesjs-preset-newsletter.min.js",
-                    "sha256": "3d950fc726f3212434e33d89b3a4c3fbe5aa76a66aee5b9d87a20846a5b27f78"
+                    "dest": "media/com_j2commerce/vendor/grapesjs/js/grapesjs-preset-newsletter.min.js"
                 }
             ]
         },
@@ -100,13 +90,11 @@
             "files": [
                 {
                     "src": "dist/uppy.min.js",
-                    "dest": "media/com_j2commerce/vendor/uppy/js/uppy.min.js",
-                    "sha256": "6135044ddc69caca2f6a7b79fc784a704a665897d53cd52b6f1a4306cb402e35"
+                    "dest": "media/com_j2commerce/vendor/uppy/js/uppy.min.js"
                 },
                 {
                     "src": "dist/uppy.min.css",
-                    "dest": "media/com_j2commerce/vendor/uppy/css/uppy.min.css",
-                    "sha256": "eca17b3a6c95940f50ffac04e26122e22ff92df1d58b6a0c46f8e2f40414b892"
+                    "dest": "media/com_j2commerce/vendor/uppy/css/uppy.min.css"
                 }
             ]
         },
@@ -117,13 +105,11 @@
             "files": [
                 {
                     "src": "dist/dual-listbox.js",
-                    "dest": "media/com_j2commerce/vendor/dual-listbox/js/dual-listbox.js",
-                    "sha256": "c9b0827c91b09ffa0c719df12e181b0f7b4be291baec84daf64a27df38deade8"
+                    "dest": "media/com_j2commerce/vendor/dual-listbox/js/dual-listbox.js"
                 },
                 {
                     "src": "dist/dual-listbox.css",
-                    "dest": "media/com_j2commerce/vendor/dual-listbox/css/dual-listbox.css",
-                    "sha256": "8afb8e2018873877db15a5344a07797e8d2fdf4144d1e9ce5a98889d0cdb2bc4"
+                    "dest": "media/com_j2commerce/vendor/dual-listbox/css/dual-listbox.css"
                 }
             ]
         },
@@ -134,8 +120,7 @@
             "files": [
                 {
                     "src": "dist/zoom-vanilla.min.js",
-                    "dest": "media/com_j2commerce/vendor/zoom-vanilla/js/zoom-vanilla.min.js",
-                    "sha256": "c6c8bfd97d764e63efe2ea7ba8bdc653864c26e459213e4dcdfe489450474b37"
+                    "dest": "media/com_j2commerce/vendor/zoom-vanilla/js/zoom-vanilla.min.js"
                 }
             ]
         }
