@@ -17,11 +17,6 @@
  *   php build/check_vendors.php --update     — download latest files from unpkg
  *   php build/check_vendors.php --pin        — update vendors.json to match latest versions
  *   php build/check_vendors.php --build-check — compact warning for build scripts (always exits 0)
- *   php build/check_vendors.php --rehash     — record each file's sha256 in vendors.json (no network)
- *
- * --update records the new hashes itself. check_package_surface.php fails the build when a
- * vendored file no longer matches its recorded sha256, so a hand-copied upgrade cannot leave
- * the declared version (and the advisory check that reads it) describing different bytes.
  */
 
 declare(strict_types=1);
@@ -34,7 +29,6 @@ define('ROOT', dirname(__DIR__));
 $update     = in_array('--update', $argv);
 $pin        = in_array('--pin', $argv);
 $buildCheck = in_array('--build-check', $argv);
-$rehash     = in_array('--rehash', $argv);
 
 if ($buildCheck) {
     runBuildCheck();
@@ -46,19 +40,6 @@ $manifest = json_decode(file_get_contents(__DIR__ . '/vendors.json'), true);
 if (!$manifest || empty($manifest['vendors'])) {
     echo "ERROR: Could not read build/vendors.json\n";
     exit(1);
-}
-
-if ($rehash) {
-    $manifest = rehashManifest($manifest, $missing);
-    writeManifest($manifest);
-
-    if ($missing !== []) {
-        echo "Not on disk, hash left unchanged: " . implode(', ', $missing) . "\n";
-        exit(1);
-    }
-
-    echo "vendors.json hashes updated.\n";
-    exit(0);
 }
 
 $col = [
@@ -124,9 +105,6 @@ if (!empty($errors)) {
 }
 
 if ($pin || $update) {
-    $downloaded = [];
-    $repinned   = [];
-
     foreach ($manifest['vendors'] as $i => $vendor) {
         $latest = $latestMap[$i] ?? null;
         if ($latest === null) {
@@ -136,27 +114,21 @@ if ($pin || $update) {
         if ($pin && $vendor['version'] !== $latest) {
             echo "Pinning {$vendor['name']} {$vendor['version']} → {$latest}\n";
             $manifest['vendors'][$i]['version'] = $latest;
-            $repinned[]                         = $i;
         }
 
         if ($update) {
             $vendorForDownload = $pin ? $manifest['vendors'][$i] : $vendor;
-            $downloaded        = array_merge($downloaded, downloadVendorFiles($vendorForDownload, $col));
+            downloadVendorFiles($vendorForDownload, $col);
         }
     }
 
-    // A hash describes bytes on disk: only files downloaded in this run get a new one, and a
-    // re-pinned file that was not downloaded loses its old hash rather than vouch for old bytes.
-    foreach ($repinned as $i) {
-        foreach ($manifest['vendors'][$i]['files'] as $j => $file) {
-            if (!\in_array($file['dest'], $downloaded, true)) {
-                unset($manifest['vendors'][$i]['files'][$j]['sha256']);
-            }
-        }
+    if ($pin) {
+        file_put_contents(
+            __DIR__ . '/vendors.json',
+            json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n"
+        );
+        echo "{$col['green']}vendors.json updated.{$col['reset']}\n";
     }
-
-    writeManifest($update ? rehashManifest($manifest, $missing, $downloaded) : $manifest);
-    echo "{$col['green']}vendors.json updated.{$col['reset']}\n";
 }
 
 if (!$hasUpdates && empty($errors)) {
@@ -168,37 +140,6 @@ if (!$hasUpdates && empty($errors)) {
 echo "\n";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
-
-/** Same digest as check_package_surface.php::vendorHash(): CRLF folded to LF first. */
-/** @param ?list<string> $only  limit to these dest paths; null = every file */
-function rehashManifest(array $manifest, ?array &$missing = [], ?array $only = null): array
-{
-    $missing = [];
-
-    foreach ($manifest['vendors'] as $i => $vendor) {
-        foreach (($vendor['files'] ?? []) as $j => $file) {
-            if ($only !== null && !\in_array($file['dest'] ?? '', $only, true)) {
-                continue;
-            }
-
-            $body = @file_get_contents(ROOT . '/' . ($file['dest'] ?? ''));
-
-            if ($body === false) {
-                $missing[] = $file['dest'] ?? '?';
-                continue;
-            }
-
-            $manifest['vendors'][$i]['files'][$j]['sha256'] = hash('sha256', str_replace("\r\n", "\n", $body));
-        }
-    }
-
-    return $manifest;
-}
-
-function writeManifest(array $manifest): void
-{
-    file_put_contents(__DIR__ . '/vendors.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
-}
 
 function runBuildCheck(): void
 {
@@ -268,58 +209,12 @@ function fetchLatestVersion(string $npm): ?string
     return $data['version'] ?? null;
 }
 
-/** unpkg redirects a version range to the exact file; follow those, but only within unpkg.com. */
-function fetchUnpkg(string $url): string|false
-{
-    for ($hop = 0; $hop < 5; $hop++) {
-        $ctx  = stream_context_create(['http' => [
-            'timeout'         => 30,
-            'follow_location' => false,
-            'ignore_errors'   => true,
-            'header'          => "User-Agent: j2commerce-vendor-checker\r\n",
-        ]]);
-        $body = @file_get_contents($url, false, $ctx);
-        // PHP 8.4 added http_get_last_response_headers(); 8.5 deprecates the $http_response_header local.
-        // DELETE WHEN: minimum supported PHP >= 8.4 (then drop the $http_response_header fallback).
-        $head   = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : ($http_response_header ?? []);
-        $status = 0;
-        $next   = null;
-
-        foreach ($head as $line) {
-            if (preg_match('#^HTTP/\S+\s+(\d{3})#', $line, $m)) {
-                $status = (int) $m[1];
-                $next   = null;
-            } elseif (preg_match('#^Location:\s*(\S+)#i', $line, $m)) {
-                $next = $m[1];
-            }
-        }
-
-        if ($status >= 200 && $status < 300) {
-            return $body;
-        }
-
-        if ($status < 300 || $status > 399 || $next === null) {
-            return false;
-        }
-
-        $url = str_starts_with($next, '/') ? 'https://unpkg.com' . $next : $next;
-
-        if (!str_starts_with($url, 'https://unpkg.com/')) {
-            return false;
-        }
-    }
-
-    return false;
-}
-
-/** @return list<string>  dest paths written */
-function downloadVendorFiles(array $vendor, array $col): array
+function downloadVendorFiles(array $vendor, array $col): void
 {
     $version = $vendor['version'];
-    $written = [];
     if ($version === null) {
         echo "{$col['dim']}Skipping {$vendor['name']} — version not pinned{$col['reset']}\n";
-        return $written;
+        return;
     }
 
     foreach ($vendor['files'] as $file) {
@@ -331,18 +226,20 @@ function downloadVendorFiles(array $vendor, array $col): array
             mkdir($dir, 0755, true);
         }
 
-        $body = fetchUnpkg($url);
+        $ctx = stream_context_create(['http' => [
+            'timeout'          => 30,
+            'follow_location'  => true,
+            'header'           => "User-Agent: j2commerce-vendor-checker\r\n",
+        ]]);
+
+        $body = @file_get_contents($url, false, $ctx);
         if ($body === false || strlen($body) < 100) {
             echo "{$col['red']}FAILED{$col['reset']} {$vendor['name']}: {$file['src']}\n";
             continue;
         }
 
-        if (file_put_contents($dest, $body) !== false) {
-            $written[] = $file['dest'];
-        }
+        file_put_contents($dest, $body);
         $kb = round(strlen($body) / 1024);
         echo "{$col['green']}OK{$col['reset']}     {$vendor['name']}: {$file['dest']} ({$kb}KB)\n";
     }
-
-    return $written;
 }
