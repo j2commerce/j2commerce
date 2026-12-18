@@ -1314,11 +1314,53 @@ const J2Commerce = {
         galleryEl.dataset.variantSwapped = '1';
     },
 
+    /** Builds the thumbnail slides the rendered gallery lacks and shows the thumbnail row; returns whether the gallery has several slides. */
+    syncGalleryThumbs(mainEl, thumbsEl) {
+        const mainSlides = mainEl.querySelectorAll('.swiper-wrapper > .swiper-slide');
+        const hasMultiple = mainSlides.length > 1;
+        const thumbsWrapper = thumbsEl?.querySelector('.swiper-wrapper');
+
+        if (!hasMultiple || !thumbsWrapper) return hasMultiple;
+
+        if (!thumbsWrapper.children.length) {
+            mainSlides.forEach((slide, index) => {
+                const mainImg = slide.querySelector('img');
+                const thumbSlide = document.createElement('div');
+                thumbSlide.className = 'swiper-slide';
+                if (slide.hasAttribute('data-j2c-keep')) thumbSlide.setAttribute('data-j2c-keep', '');
+
+                const thumbSrc = slide.dataset.thumbSrc || mainImg?.getAttribute('src');
+                if (thumbSrc) {
+                    const img = document.createElement('img');
+                    img.src = thumbSrc;
+                    img.alt = mainImg?.alt ?? '';
+                    img.className = 'product-thumb';
+                    img.width = 100;
+                    img.height = 100;
+                    thumbSlide.appendChild(img);
+                } else {
+                    // The slide must stay: thumbs and main swiper are linked by index. Never an empty box.
+                    thumbSlide.textContent = slide.dataset.thumbLabel || slide.getAttribute('aria-label') || String(index + 1);
+                }
+
+                thumbsWrapper.appendChild(thumbSlide);
+            });
+        }
+
+        thumbsEl.style.display = '';
+        mainEl.querySelectorAll('.swiper-button-prev, .swiper-button-next').forEach(btn => {
+            btn.style.display = '';
+        });
+
+        return true;
+    },
+
     /** Slides marked data-j2c-keep (added by an extension) survive a gallery swap. */
     captureKeptSlides(el) {
         const wrapper = el?.querySelector('.swiper-wrapper');
         if (!wrapper) return [];
 
+        // A kept main slide needs a kept thumb slide when the thumbs wrapper has slides; capture runs on both wrappers.
         const slides = Array.from(wrapper.children);
         const photoCount = slides.filter(slide => !slide.hasAttribute('data-j2c-keep')).length;
         const kept = [];
@@ -1443,9 +1485,12 @@ const J2Commerce = {
 
     /** String branch serves template overrides still snapshotting into data-original-slides. */
     cloneOriginalSlides(original) {
-        const fragment = typeof original === 'string' ? this.parseHtmlFragment(original) : document.createDocumentFragment();
+        let fragment;
 
-        if (typeof original !== 'string') {
+        if (typeof original === 'string') {
+            fragment = this.parseHtmlFragment(original);
+        } else {
+            fragment = document.createDocumentFragment();
             Array.from(original.children).forEach(node => fragment.appendChild(node.cloneNode(true)));
         }
 
