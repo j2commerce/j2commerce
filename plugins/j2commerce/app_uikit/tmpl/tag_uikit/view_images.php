@@ -183,6 +183,40 @@ $thumbsId  = 'product-gallery-thumbs-' . $productId;
         const thumbsEl = document.getElementById(<?php echo json_encode($thumbsId, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
         if (!mainEl) return;
 
+        // Count the rendered slides, not the PHP flag: an extension may have added a slide to the gallery.
+        const mainSlides = mainEl.querySelectorAll('.swiper-wrapper > .swiper-slide');
+        const hasMultiple = mainSlides.length > 1;
+        const thumbsWrapper = thumbsEl && thumbsEl.querySelector('.swiper-wrapper');
+
+        if (hasMultiple && thumbsWrapper) {
+            if (!thumbsWrapper.children.length) {
+                mainSlides.forEach(function (slide) {
+                    const mainImg = slide.querySelector('img');
+                    const thumbSlide = document.createElement('div');
+                    thumbSlide.className = 'swiper-slide';
+                    if (slide.hasAttribute('data-j2c-keep')) thumbSlide.setAttribute('data-j2c-keep', '');
+
+                    const thumbSrc = slide.dataset.thumbSrc || (mainImg && mainImg.getAttribute('src'));
+                    if (thumbSrc) {
+                        const img = document.createElement('img');
+                        img.src = thumbSrc;
+                        img.alt = mainImg ? mainImg.alt : '';
+                        img.className = 'product-thumb';
+                        img.width = 100;
+                        img.height = 100;
+                        thumbSlide.appendChild(img);
+                    }
+
+                    thumbsWrapper.appendChild(thumbSlide);
+                });
+            }
+
+            thumbsEl.style.display = '';
+            mainEl.querySelectorAll('.swiper-button-prev, .swiper-button-next').forEach(function (btn) {
+                btn.style.display = '';
+            });
+        }
+
         // Hold the pristine slides as nodes for variant gallery restoration
         [mainEl, thumbsEl].forEach(function (el) {
             const wrapper = el && el.querySelector('.swiper-wrapper');
@@ -192,8 +226,7 @@ $thumbsId  = 'product-gallery-thumbs-' . $productId;
         });
 
         let thumbSwiper = null;
-        <?php if ($hasMultipleSlides) : ?>
-        thumbSwiper = new Swiper(thumbsEl, {
+        if (hasMultiple && thumbsEl) thumbSwiper = new Swiper(thumbsEl, {
             spaceBetween: 12,
             slidesPerView: 5,
             freeMode: true,
@@ -203,7 +236,6 @@ $thumbsId  = 'product-gallery-thumbs-' . $productId;
                 768: { slidesPerView: 5, spaceBetween: 12 }
             }
         });
-        <?php endif; ?>
 
         const mainSwiper = new Swiper(mainEl, {
             spaceBetween: 0,

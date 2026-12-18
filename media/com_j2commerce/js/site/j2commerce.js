@@ -1314,8 +1314,47 @@ const J2Commerce = {
         galleryEl.dataset.variantSwapped = '1';
     },
 
+    /** Slides marked data-j2c-keep (added by an extension) survive a gallery swap. */
+    captureKeptSlides(el) {
+        const wrapper = el?.querySelector('.swiper-wrapper');
+        if (!wrapper) return [];
+
+        const slides = Array.from(wrapper.children);
+        const photoCount = slides.filter(slide => !slide.hasAttribute('data-j2c-keep')).length;
+        const kept = [];
+        let photosBefore = 0;
+
+        slides.forEach(slide => {
+            if (!slide.hasAttribute('data-j2c-keep')) {
+                photosBefore++;
+                return;
+            }
+            kept.push({ node: slide, photosBefore, trailing: photosBefore >= photoCount });
+        });
+
+        return kept;
+    },
+
+    /** Re-inserts kept slides at the same place relative to the photo slides: leading, between, or trailing. */
+    placeKeptSlides(el, kept) {
+        if (!kept.length) return;
+
+        const wrapper = el.querySelector('.swiper-wrapper');
+        const photos = Array.from(wrapper.children);
+
+        kept.forEach(({ node, photosBefore, trailing }) => {
+            wrapper.insertBefore(node, trailing ? null : (photos[photosBefore] ?? null));
+        });
+    },
+
+    firstPhotoIndex(el) {
+        const slides = Array.from(el.querySelector('.swiper-wrapper').children);
+
+        return Math.max(0, slides.findIndex(slide => !slide.hasAttribute('data-j2c-keep')));
+    },
+
     replaceFirstSlide(mainEl, thumbsEl, image, enableZoom) {
-        const firstMainImg = mainEl.querySelector('.swiper-slide img');
+        const firstMainImg = mainEl.querySelector('.swiper-slide:not([data-j2c-keep]) img');
         if (firstMainImg) {
             firstMainImg.src = image.src;
             if (image.alt) firstMainImg.alt = image.alt;
@@ -1323,20 +1362,22 @@ const J2Commerce = {
         }
 
         if (thumbsEl) {
-            const firstThumb = thumbsEl.querySelector('.swiper-slide img');
+            const firstThumb = thumbsEl.querySelector('.swiper-slide:not([data-j2c-keep]) img');
             if (firstThumb) {
                 firstThumb.src = image.thumb_src;
                 if (image.alt) firstThumb.alt = image.alt;
             }
         }
 
-        mainEl._swiper?.slideTo(0);
-        thumbsEl?._swiper?.slideTo(0);
+        mainEl._swiper?.slideTo(this.firstPhotoIndex(mainEl));
+        thumbsEl?._swiper?.slideTo(this.firstPhotoIndex(thumbsEl));
     },
 
     replaceAllSlides(mainEl, thumbsEl, images, enableZoom) {
         const mainSwiper = mainEl._swiper;
         const thumbSwiper = thumbsEl?._swiper;
+        const keptMain = this.captureKeptSlides(mainEl);
+        const keptThumbs = this.captureKeptSlides(thumbsEl);
 
         if (mainSwiper) mainSwiper.destroy(true, true);
         if (thumbSwiper) thumbSwiper.destroy(true, true);
@@ -1355,7 +1396,10 @@ const J2Commerce = {
             ).join('')));
         }
 
-        const hasMultiple = images.length > 1;
+        this.placeKeptSlides(mainEl, keptMain);
+        if (thumbsEl) this.placeKeptSlides(thumbsEl, keptThumbs);
+
+        const hasMultiple = mainEl.querySelectorAll('.swiper-wrapper > .swiper-slide').length > 1;
         const prevBtn = mainEl.querySelector('.swiper-button-prev');
         const nextBtn = mainEl.querySelector('.swiper-button-next');
         if (prevBtn) prevBtn.style.display = hasMultiple ? '' : 'none';
@@ -1371,6 +1415,8 @@ const J2Commerce = {
 
         const mainSwiper = mainEl._swiper;
         const thumbSwiper = thumbsEl?._swiper;
+        const keptMain = this.captureKeptSlides(mainEl);
+        const keptThumbs = this.captureKeptSlides(thumbsEl);
 
         if (mainSwiper) mainSwiper.destroy(true, true);
         if (thumbSwiper) thumbSwiper.destroy(true, true);
@@ -1382,7 +1428,10 @@ const J2Commerce = {
             thumbsEl.querySelector('.swiper-wrapper').replaceChildren(this.cloneOriginalSlides(originalThumbs));
         }
 
-        const slideCount = mainEl.querySelectorAll('.swiper-slide').length;
+        this.placeKeptSlides(mainEl, keptMain);
+        if (thumbsEl) this.placeKeptSlides(thumbsEl, keptThumbs);
+
+        const slideCount = mainEl.querySelectorAll('.swiper-wrapper > .swiper-slide').length;
         const prevBtn = mainEl.querySelector('.swiper-button-prev');
         const nextBtn = mainEl.querySelector('.swiper-button-next');
         if (prevBtn) prevBtn.style.display = slideCount > 1 ? '' : 'none';
@@ -1394,10 +1443,14 @@ const J2Commerce = {
 
     /** String branch serves template overrides still snapshotting into data-original-slides. */
     cloneOriginalSlides(original) {
-        if (typeof original === 'string') return this.parseHtmlFragment(original);
+        const fragment = typeof original === 'string' ? this.parseHtmlFragment(original) : document.createDocumentFragment();
 
-        const fragment = document.createDocumentFragment();
-        Array.from(original.children).forEach(node => fragment.appendChild(node.cloneNode(true)));
+        if (typeof original !== 'string') {
+            Array.from(original.children).forEach(node => fragment.appendChild(node.cloneNode(true)));
+        }
+
+        // Kept slides are live nodes re-inserted by placeKeptSlides(); a snapshot taken after one was added must not bring a copy back.
+        fragment.querySelectorAll('[data-j2c-keep]').forEach(node => node.remove());
 
         return fragment;
     },
@@ -1410,6 +1463,7 @@ const J2Commerce = {
         let newThumbSwiper = null;
         if (thumbsEl && thumbsEl.querySelectorAll('.swiper-slide').length > 1) {
             newThumbSwiper = new Swiper('#' + thumbsEl.id, {
+                initialSlide: this.firstPhotoIndex(thumbsEl),
                 spaceBetween: 12,
                 slidesPerView: 5,
                 freeMode: true,
@@ -1423,6 +1477,7 @@ const J2Commerce = {
         }
 
         const newMainSwiper = new Swiper('#' + mainEl.id, {
+            initialSlide: this.firstPhotoIndex(mainEl),
             spaceBetween: 0,
             navigation: galleryId ? {
                 nextEl: '#' + galleryId + ' .swiper-button-next',
