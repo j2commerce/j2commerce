@@ -183,6 +183,11 @@ $thumbsId  = 'product-gallery-thumbs-' . $productId;
         const thumbsEl = document.getElementById(<?php echo json_encode($thumbsId, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>);
         if (!mainEl) return;
 
+        // Count the rendered slides, not the PHP flag: an extension may have added a slide to the gallery.
+        const hasMultiple = typeof window.J2Commerce?.syncGalleryThumbs === 'function'
+            ? J2Commerce.syncGalleryThumbs(mainEl, thumbsEl)
+            : mainEl.querySelectorAll('.swiper-wrapper > .swiper-slide').length > 1;
+
         // Hold the pristine slides as nodes for variant gallery restoration
         [mainEl, thumbsEl].forEach(function (el) {
             const wrapper = el && el.querySelector('.swiper-wrapper');
@@ -192,8 +197,7 @@ $thumbsId  = 'product-gallery-thumbs-' . $productId;
         });
 
         let thumbSwiper = null;
-        <?php if ($hasMultipleSlides) : ?>
-        thumbSwiper = new Swiper(thumbsEl, {
+        if (hasMultiple && thumbsEl) thumbSwiper = new Swiper(thumbsEl, {
             spaceBetween: 12,
             slidesPerView: 5,
             freeMode: true,
@@ -203,7 +207,6 @@ $thumbsId  = 'product-gallery-thumbs-' . $productId;
                 768: { slidesPerView: 5, spaceBetween: 12 }
             }
         });
-        <?php endif; ?>
 
         const mainSwiper = new Swiper(mainEl, {
             spaceBetween: 0,
