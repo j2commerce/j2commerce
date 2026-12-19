@@ -195,6 +195,26 @@ final class RedemptionHelper
     }
 
     /**
+     * Whether an order still waiting to be placed may be paid now. Coupon and voucher limits count
+     * placed orders only, so several unplaced orders can hold the same code and each look valid
+     * until one of them is placed. A payment path that does not go through confirmPayment() (the
+     * PayPal Smart Buttons) must ask this before the money moves, under the locks from lockKeys().
+     * Read-only. Returns the refusal message, or null when the order may go ahead.
+     */
+    public static function blocksPlacement(object $order): ?string
+    {
+        $orderId = (string) ($order->order_id ?? '');
+
+        if ($orderId === '' || OrderStatusHelper::getType((int) ($order->order_state_id ?? 0)) !== OrderStatusHelper::TYPE_NEW) {
+            return null;
+        }
+
+        Factory::getApplication()->getLanguage()->load('com_j2commerce', JPATH_ADMINISTRATOR);
+
+        return self::findShortfall(self::loadOrder($orderId) ?? $order);
+    }
+
+    /**
      * The first of the order's coupon or voucher rows its limits no longer cover, as a message, or
      * null when every row is still redeemable. The order's own rows are excluded from the counts,
      * and value already credited back for it is not available to it. Needs order_id, user_id,

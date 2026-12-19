@@ -12,6 +12,9 @@
     let sdkLoaded = false;
     let sdkLoading = false;
     let buttonsRendered = false;
+    // The store's own refusal (an unavailable voucher, a closed order) is shown as it is. The SDK then
+    // reports the same rejection to onError, which must not relabel it as a PayPal problem.
+    let storeErrorShown = false;
     let debug = false;
     let observer = null;
 
@@ -199,6 +202,12 @@
 
                     onError: (err) => {
                         console.error('[PayPal] Button error:', err);
+
+                        if (storeErrorShown) {
+                            storeErrorShown = false;
+                            return;
+                        }
+
                         const msg = err?.message || (typeof err === 'string' ? err : Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_TRY_AGAIN'));
                         showError(Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_ERROR').replace('%s', () => msg));
                     },
@@ -218,6 +227,8 @@
 
                 if (isSubscription) {
                     buttonConfig.createSubscription = async () => {
+                        storeErrorShown = false;
+
                         try {
                             debugLog('createSubscription: Starting subscription creation');
                             hideMessages();
@@ -253,6 +264,7 @@
                         } catch (error) {
                             console.error('[PayPal] createSubscription error:', error);
                             showError(error.message || Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_TRY_AGAIN'));
+                            storeErrorShown = true;
                             throw error;
                         }
                     };
@@ -298,6 +310,8 @@
                     };
                 } else {
                     buttonConfig.createOrder = async () => {
+                        storeErrorShown = false;
+
                         try {
                             debugLog('createOrder: Starting order creation');
                             hideMessages();
@@ -337,6 +351,7 @@
                         } catch (error) {
                             console.error('[PayPal] createOrder error:', error);
                             showError(error.message || Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_TRY_AGAIN'));
+                            storeErrorShown = true;
                             throw error;
                         }
                     };

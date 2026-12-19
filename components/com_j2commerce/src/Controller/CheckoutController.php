@@ -2899,6 +2899,13 @@ class CheckoutController extends BaseController
             $this->jsonResponse(['success' => false, 'error' => $refusal]);
         }
 
+        // Coupon and voucher limits count placed orders only, so this order's discounts may have been
+        // used up by another order since the confirm step. Refused before a PayPal order exists;
+        // the plugin checks again under the placement locks when the payment is captured.
+        if ($order && ($refusal = RedemptionHelper::blocksPlacement($order)) !== null) {
+            $this->jsonResponse(['success' => false, 'error' => $refusal]);
+        }
+
         // Dispatch to payment plugin via event
         $event  = J2CommerceHelper::plugin()->event('PaymentCreateOrder', ['payment_paypal', $input]);
         $result = $event->getArgument('result', ['success' => false, 'error' => 'No payment plugin responded']);
