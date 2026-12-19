@@ -46,6 +46,19 @@ $assignedOptionIds = array_flip(array_map(
     (array) ($item->product_options ?? [])
 ));
 
+// Plugins may add columns between Option Name and Ordering. Each result:
+// ['key' => string, 'label' => string, 'class' => string, 'cells' => [productoption id => html]].
+// Rows added by AJAX get empty cells and a 'j2commerce:variable-option-added' event on the table to fill them.
+$optionColumns = [];
+
+foreach ((array) J2CommerceHelper::plugin()->event('ProductOptionColumns', [$item, $formPrefix])->getArgument('result', []) as $column) {
+    if (\is_array($column) && \is_string($column['key'] ?? null) && $column['key'] !== '' && \is_string($column['label'] ?? null) && $column['label'] !== '') {
+        $optionColumns[$column['key']] ??= $column;
+    }
+}
+
+$optionColumns = array_values($optionColumns);
+
 $key        = 0;
 $csrfToken  = Session::getFormToken();
 ?>
@@ -66,6 +79,9 @@ $csrfToken  = Session::getFormToken();
                     <thead>
                         <tr>
                             <th scope="col"><?php echo Text::_('COM_J2COMMERCE_OPTION_NAME'); ?></th>
+                            <?php foreach ($optionColumns as $column) : ?>
+                                <th scope="col" class="<?php echo $this->escape((string) ($column['class'] ?? '')); ?>"><?php echo $this->escape((string) $column['label']); ?></th>
+                            <?php endforeach; ?>
                             <th scope="col"><?php echo Text::_('COM_J2COMMERCE_OPTION_ORDERING'); ?></th>
                             <th scope="col" class="text-end"><?php echo Text::_('COM_J2COMMERCE_OPTION_REMOVE'); ?></th>
                         </tr>
@@ -94,6 +110,9 @@ $csrfToken  = Session::getFormToken();
                                         </div>
 
                                     </td>
+                                    <?php foreach ($optionColumns as $column) : ?>
+                                        <td class="<?php echo $this->escape((string) ($column['class'] ?? '')); ?>" data-j2c-option-column="<?php echo $this->escape((string) $column['key']); ?>"><?php $cell = $column['cells'][(int) $poption->j2commerce_productoption_id] ?? ''; echo \is_scalar($cell) ? (string) $cell : ''; ?></td>
+                                    <?php endforeach; ?>
                                     <td>
                                         <?php echo LayoutHelper::render('joomla.form.field.text', [
                                             'name'  => $formPrefix . '[item_options][' . $poption->j2commerce_productoption_id . '][ordering]',
@@ -115,7 +134,7 @@ $csrfToken  = Session::getFormToken();
                             <?php endforeach; ?>
                         <?php endif; ?>
                         <tr class="j2commerce_variable_a_options">
-                            <td colspan="3">
+                            <td colspan="<?php echo 3 + \count($optionColumns); ?>">
                                 <?php if (empty($item->j2commerce_product_id)) : ?>
                                     <div class="alert alert-warning mt-3 mb-0">
                                         <?php echo Text::_('COM_J2COMMERCE_SAVE_PRODUCT_FIRST_TO_ADD_OPTIONS'); ?>
@@ -217,6 +236,9 @@ document.addEventListener('DOMContentLoaded', () => {
     const productId = <?php echo (int) ($item->j2commerce_product_id ?? 0); ?>;
     const csrfToken = '<?php echo $csrfToken; ?>';
     const variantTypes = ['select', 'radio', 'checkbox', 'color'];
+    const pluginColumns = <?php echo json_encode(array_map(static fn (array $column): array => ['key' => (string) $column['key'], 'class' => (string) ($column['class'] ?? '')], $optionColumns), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE); ?>;
+    const optionsTable = document.getElementById('variable_options_table');
+    const announce = (type, detail) => optionsTable?.dispatchEvent(new CustomEvent('j2commerce:variable-option-' + type, { bubbles: true, detail }));
     const optionSelect = document.getElementById('j2commerce_variable_option_select');
     const optionNotice = document.getElementById('j2commerce-variable-option-notice');
     const addOptionBtn = document.getElementById('j2commerce_variable_add_option_btn');
@@ -354,7 +376,15 @@ document.addEventListener('DOMContentLoaded', () => {
         removeButton.append(removeIcon);
         actionsCell.append(removeButton);
 
-        row.append(nameCell, orderingCell, actionsCell);
+        const columnCells = pluginColumns.map((column) => {
+            const cell = document.createElement('td');
+            cell.className = column.class;
+            cell.dataset.j2cOptionColumn = column.key;
+
+            return cell;
+        });
+
+        row.append(nameCell, ...columnCells, orderingCell, actionsCell);
 
         return row;
     }
@@ -394,6 +424,14 @@ document.addEventListener('DOMContentLoaded', () => {
                             data.ordering
                         );
                         insertBeforeRow.parentNode.insertBefore(newRow, insertBeforeRow);
+                        announce('added', {
+                            row: newRow,
+                            productOptionId: Number(data.productoption_id),
+                            optionId: Number(optionId),
+                            optionName: data.option_name,
+                            uniqueName: data.option_unique_name,
+                            optionType: data.option_type,
+                        });
                     }
                 } else {
                     // The server rejects a duplicate on its own; surface that beside the control.
@@ -421,7 +459,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const optionId = removeBtn.getAttribute('data-option-id');
         if (!optionId) {
+            const unsavedOptionId = Number(row.querySelector('input[name$="[option_id]"]')?.value || 0);
             row.remove();
+            announce('removed', { productOptionId: 0, optionId: unsavedOptionId });
             clearOptionNotice();
             syncOptionSelect();
             return;
@@ -443,7 +483,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 row.style.transition = 'opacity 0.3s';
                 row.style.opacity = '0';
                 setTimeout(() => {
+                    const removedOptionId = Number(row.querySelector('input[name$="[option_id]"]')?.value || 0);
                     row.remove();
+                    announce('removed', { productOptionId: Number(optionId), optionId: removedOptionId });
                     // Re-offer the option only once the row is really gone, so the dropdown
                     // and the server's own duplicate check never disagree during the fade.
                     clearOptionNotice();
