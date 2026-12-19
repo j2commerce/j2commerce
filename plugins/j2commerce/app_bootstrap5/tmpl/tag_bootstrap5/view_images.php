@@ -184,7 +184,9 @@ $thumbsId  = 'product-gallery-thumbs-' . $productId;
         if (!mainEl) return;
 
         // Count the rendered slides, not the PHP flag: an extension may have added a slide to the gallery.
-        const hasMultiple = J2Commerce.syncGalleryThumbs(mainEl, thumbsEl);
+        const hasMultiple = typeof window.J2Commerce?.syncGalleryThumbs === 'function'
+            ? J2Commerce.syncGalleryThumbs(mainEl, thumbsEl)
+            : mainEl.querySelectorAll('.swiper-wrapper > .swiper-slide').length > 1;
 
         // Hold the pristine slides as nodes for variant gallery restoration
         [mainEl, thumbsEl].forEach(function (el) {

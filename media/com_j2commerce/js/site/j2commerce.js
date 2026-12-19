@@ -1390,7 +1390,7 @@ const J2Commerce = {
     },
 
     firstPhotoIndex(el) {
-        const slides = Array.from(el.querySelector('.swiper-wrapper').children);
+        const slides = Array.from(el.querySelector('.swiper-wrapper')?.children ?? []);
 
         return Math.max(0, slides.findIndex(slide => !slide.hasAttribute('data-j2c-keep')));
     },
