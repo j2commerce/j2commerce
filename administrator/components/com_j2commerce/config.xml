@@ -1949,7 +1949,7 @@
             default="300"
             min="50"
             max="1000"
-            step="10"
+            step="1"
         />
 
         <field
@@ -1960,7 +1960,7 @@
             default="300"
             min="50"
             max="1000"
-            step="10"
+            step="1"
         />
 
         <field
@@ -1981,7 +1981,7 @@
             default="100"
             min="20"
             max="500"
-            step="10"
+            step="1"
         />
 
         <field
@@ -1992,7 +1992,7 @@
             default="100"
             min="20"
             max="500"
-            step="10"
+            step="1"
         />
 
         <field

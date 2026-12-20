@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 namespace J2Commerce\Component\J2commerce\Administrator\Field;
 
+use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\FormField;
 use Joomla\CMS\HTML\HTMLHelper;
@@ -35,7 +36,8 @@ class RegenerateimagesField extends FormField
         $html   = [];
         $html[] = '<div class="j2c-regenerate-images" '
             . 'data-endpoint="' . htmlspecialchars($endpoint, ENT_QUOTES, 'UTF-8') . '" '
-            . 'data-csrf-token="' . htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') . '">';
+            . 'data-csrf-token="' . htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8') . '" '
+            . 'data-settings="' . htmlspecialchars(json_encode($this->savedSettings(), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), ENT_QUOTES, 'UTF-8') . '">';
 
         $esc = static fn (string $text): string => htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
 
@@ -59,6 +61,34 @@ class RegenerateimagesField extends FormField
         $html[] = '</div>';
 
         return implode('', $html);
+    }
+
+    /**
+     * Saved values of the settings a run reads, so the script can tell them from unsaved edits in the form.
+     * Defaults match ImageRegenerationHelper.
+     *
+     * @return array<string, array{label: string, saved: int, default: int}>
+     */
+    private function savedSettings(): array
+    {
+        $params   = ComponentHelper::getParams('com_j2commerce');
+        $settings = [];
+
+        foreach ([
+            'image_webp_quality'        => ['COM_J2COMMERCE_CONFIG_IMAGE_WEBP_QUALITY', 80],
+            'image_thumb_width'         => ['COM_J2COMMERCE_CONFIG_IMAGE_THUMB_WIDTH', 300],
+            'image_thumb_height'        => ['COM_J2COMMERCE_CONFIG_IMAGE_THUMB_HEIGHT', 300],
+            'image_thumb_quality'       => ['COM_J2COMMERCE_CONFIG_IMAGE_THUMB_QUALITY', 80],
+            'image_tiny_width'          => ['COM_J2COMMERCE_CONFIG_IMAGE_TINY_WIDTH', 100],
+            'image_tiny_height'         => ['COM_J2COMMERCE_CONFIG_IMAGE_TINY_HEIGHT', 100],
+            'image_tiny_quality'        => ['COM_J2COMMERCE_CONFIG_IMAGE_TINY_QUALITY', 80],
+            'image_generate_remote'     => ['COM_J2COMMERCE_CONFIG_IMAGE_GENERATE_REMOTE', 0],
+            'image_remote_only_changed' => ['COM_J2COMMERCE_CONFIG_IMAGE_REMOTE_ONLY_CHANGED', 1],
+        ] as $name => [$label, $default]) {
+            $settings[$name] = ['label' => Text::_($label), 'saved' => (int) $params->get($name, $default), 'default' => $default];
+        }
+
+        return $settings;
     }
 
     public static function loadAssetsStatic(): void
@@ -106,6 +136,9 @@ class RegenerateimagesField extends FormField
         Text::script('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_REPORT_PRODUCT');
         Text::script('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_STATUS_FAILED');
         Text::script('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_STATUS_SKIPPED');
+        Text::script('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_TARGET_THUMBS');
+        Text::script('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_TARGET_TINY');
+        Text::script('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_UNSAVED');
         Text::script('JCANCEL');
         Text::script('JCLOSE');
     }

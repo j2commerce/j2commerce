@@ -37,6 +37,8 @@ class RegenerateImages {
         this.modal = null;
         this.modalShown = false;
         this.noticeWrap = null;
+        this.unsavedWrap = null;
+        this.settings = JSON.parse(wrapper.dataset.settings || '{}');
         this.lastAnnouncedMilestone = -1;
         this.lastTotal = 0;
         // Several sites can share one origin (localhost/site-a, localhost/site-b), so the endpoint is part of the key.
@@ -57,6 +59,7 @@ class RegenerateImages {
 
         this.scopeSelect.addEventListener('change', () => {
             this.startButton.disabled = this.scopeSelect.value === '';
+            this.unsavedWrap.replaceChildren();
         });
 
         this.startButton.addEventListener('click', () => {
@@ -66,12 +69,83 @@ class RegenerateImages {
                 return;
             }
 
+            const unsaved = this.unsavedSettings(option.value);
+
+            this.renderUnsavedNotice(unsaved);
+
+            if (unsaved.length > 0) {
+                return;
+            }
+
             this.triggerButton = this.startButton;
             this.scopeLabel = option.textContent.trim();
             this.start(option.value);
         });
 
+        // The live region must exist before it is filled, or screen readers do not announce the message.
+        this.unsavedWrap = document.createElement('div');
+        this.unsavedWrap.className = 'j2c-regen-unsaved';
+        this.unsavedWrap.setAttribute('role', 'alert');
+        this.wrapper.append(this.unsavedWrap);
+
+        // Only clears a shown warning once the fields match the saved values again; it never raises one while typing.
+        this.wrapper.closest('form')?.addEventListener('input', () => {
+            if (this.unsavedWrap.hasChildNodes() && this.unsavedSettings(this.scopeSelect.value).length === 0) {
+                this.unsavedWrap.replaceChildren();
+            }
+        });
+
         this.renderResumeNotices();
+    }
+
+    /** Names of the settings a run of this scope reads. The changed-only switch counts only while remote images are on. */
+    settingNames(scope) {
+        const otherSize = { thumbs: 'image_tiny_', tiny: 'image_thumb_' }[scope];
+        const remoteOn = this.settings.image_generate_remote?.saved === 1;
+
+        return Object.keys(this.settings)
+            .filter((name) => !otherSize || !name.startsWith(otherSize))
+            .filter((name) => remoteOn || name !== 'image_remote_only_changed');
+    }
+
+    /** Labels of the settings edited in the form but not saved. A blank field falls back to its default, as it does on the server. */
+    unsavedSettings(scope) {
+        const fields = this.wrapper.closest('form')?.elements;
+
+        return this.settingNames(scope).filter((name) => {
+            const field = fields?.namedItem('jform[' + name + ']');
+            const setting = this.settings[name];
+
+            return field && (field.value === '' ? setting.default : Number(field.value)) !== setting.saved;
+        }).map((name) => this.settings[name].label);
+    }
+
+    renderUnsavedNotice(labels) {
+        this.unsavedWrap.replaceChildren();
+
+        if (labels.length === 0) {
+            return;
+        }
+
+        const notice = document.createElement('div');
+        notice.className = 'alert alert-warning mt-3 mb-0';
+        notice.textContent = Joomla.Text._('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_UNSAVED').replace('%s', () => labels.join(', '));
+        this.unsavedWrap.append(notice);
+    }
+
+    /** One sentence per size this scope makes, e.g. the tiny image's saved width and height. */
+    targetSizes(scope) {
+        return [['thumbs', 'image_thumb_', 'THUMBS'], ['tiny', 'image_tiny_', 'TINY']]
+            .filter(([size, prefix]) => (scope === size || scope === 'both') && this.settings[prefix + 'width'])
+            .map(([, prefix, key]) => Joomla.Text._('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_TARGET_' + key)
+                .replace('%1$s', String(this.settings[prefix + 'width'].saved))
+                .replace('%2$s', String(this.settings[prefix + 'height'].saved)))
+            .join(' ');
+    }
+
+    /** The saved settings a run was made with; a run stopped under other settings cannot be resumed. */
+    settingsKey(scope) {
+        return this.settingNames(scope).map((name) => this.settings[name].saved).join(',');
     }
 
     buildModal() {
@@ -444,12 +518,13 @@ class RegenerateImages {
                     Joomla.Text._('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_RESUME_PROMPT')
                         .replace('%1$s', String(saved.offset))
                         .replace('%2$s', String(total))
+                        + ' ' + this.targetSizes(this.scope)
                 );
                 this.setStage('confirm-resume');
             } else {
                 this.startBtn.textContent = Joomla.Text._('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_START');
                 this.startBtn.dataset.choice = 'start';
-                this.setStatus(Joomla.Text._('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_CONFIRM').replace('%s', String(total)));
+                this.setStatus(Joomla.Text._('COM_J2COMMERCE_CONFIG_IMAGE_REGENERATE_CONFIRM').replace('%s', String(total)) + ' ' + this.targetSizes(this.scope));
                 this.setStage('confirm');
             }
 
@@ -497,6 +572,7 @@ class RegenerateImages {
                 && Number.isInteger(saved.total)
                 && saved.offset > 0
                 && saved.offset < saved.total
+                && saved.settings === this.settingsKey(scope)
                 ? saved
                 : null;
         } catch (error) {
@@ -506,7 +582,7 @@ class RegenerateImages {
 
     saveProgress(scope, progress) {
         try {
-            window.localStorage.setItem(this.storagePrefix + scope, JSON.stringify(progress));
+            window.localStorage.setItem(this.storagePrefix + scope, JSON.stringify({ ...progress, settings: this.settingsKey(scope) }));
         } catch (error) {
             // Storage blocked (private window, disabled site data): the run continues, it just cannot be resumed.
         }
