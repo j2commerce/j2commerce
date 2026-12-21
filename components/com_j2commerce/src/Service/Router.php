@@ -412,6 +412,14 @@ class Router extends RouterView
                 // Empty path (catid IS the menu's own category) → bare menu alias.
                 return $categoriesMenu['path'];
             }
+
+            // No menu item covers this catid: keep it in the query. NomenuRules would emit
+            // component/j2commerce/products/<alias>, dropping the parent category and, for a
+            // top-level category, the catid itself (getCategorySegment() strips the root, then
+            // NomenuRules pops the top category as if it were the root).
+            if ($catid > 1) {
+                return [];
+            }
         }
 
         // CASE 2: Product view - find matching menu with priority
