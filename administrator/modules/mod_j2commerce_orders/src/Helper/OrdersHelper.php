@@ -48,21 +48,12 @@ class OrdersHelper
             ->where($db->quoteName('a.order_type') . ' = :order_type')
             ->bind(':order_type', $orderType)
             ->order($db->quoteName('a.created_on') . ' DESC')
-            ->setLimit($limit);
+            ->setLimit(max(1, min(50, $limit)));
 
-        // Filter by selected status IDs
-        $statusIds = array_filter(array_map('intval', $statusIds));
+        $statusIds = array_filter(array_map('intval', $statusIds), static fn (int $id): bool => $id > 0);
 
-        if (!empty($statusIds)) {
-            $placeholders = [];
-
-            foreach ($statusIds as $i => $statusId) {
-                $placeholder    = ':status_' . $i;
-                $placeholders[] = $placeholder;
-                $query->bind($placeholder, $statusIds[$i], ParameterType::INTEGER);
-            }
-
-            $query->where($db->quoteName('a.order_state_id') . ' IN (' . implode(',', $placeholders) . ')');
+        if ($statusIds) {
+            $query->whereIn($db->quoteName('a.order_state_id'), $statusIds, ParameterType::INTEGER);
         }
 
         $db->setQuery($query);
