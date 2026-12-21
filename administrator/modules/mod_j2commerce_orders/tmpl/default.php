@@ -58,7 +58,7 @@ if (empty($orders)) {
                 </td>
                 <td class="d-none d-lg-table-cell text-center">
                     <span class="order-status-badge <?php echo htmlspecialchars($order->orderstatus_cssclass ?? 'badge text-bg-secondary', ENT_QUOTES, 'UTF-8'); ?>">
-                        <?php echo Text::_($order->orderstatus_name ?? 'COM_J2COMMERCE_UNKNOWN'); ?>
+                        <?php echo htmlspecialchars(Text::_($order->orderstatus_name ?? 'COM_J2COMMERCE_UNKNOWN'), ENT_QUOTES, 'UTF-8'); ?>
                     </span>
                 </td>
                 <td class="text-end">
