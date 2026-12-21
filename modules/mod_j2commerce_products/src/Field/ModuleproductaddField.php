@@ -26,18 +26,18 @@ class ModuleproductaddField extends ProductMultiselectField
     {
         $this->loadJavaScript();
 
-        $html = $this->getParentModalInput();
+        $html       = $this->getParentModalInput();
+        $productIds = array_values(array_filter(array_map('intval', (array) $this->value), static fn (int $id): bool => $id > 0));
 
-        $html .= '<div id="' . $this->id . '_table">';
+        $html .= '<div id="' . $this->id . '_table" tabindex="-1">';
 
-        if (!empty($this->value)) {
-            $products = $this->getValueTitles();
-            $html .= $this->renderProductTable($products);
+        if ($productIds !== []) {
+            $html .= $this->renderProductTable($this->getValueTitles(), $productIds);
         } else {
             $html .= '<div class="my-2">' . Text::_('COM_J2COMMERCE_NO_PRODUCTS_SELECTED') . '</div>';
         }
 
-        $html .= '</div>';
+        $html .= '</div><div id="' . $this->id . '_status" class="visually-hidden" role="status"></div>';
 
         return $html;
     }
@@ -57,38 +57,37 @@ class ModuleproductaddField extends ProductMultiselectField
         return $this->getRenderer($this->layout)->render($data);
     }
 
-    private function renderProductTable(array $products): string
+    private function renderProductTable(array $products, array $productIds): string
     {
-        $app = Factory::getApplication();
-        $wa  = $app->getDocument()->getWebAssetManager();
-        $wa->registerAndUseStyle('com_j2commerce.editview', 'media/com_j2commerce/css/administrator/editview.css');
-        $fieldName = htmlspecialchars($this->name, ENT_QUOTES, 'UTF-8');
-        $count     = \count($this->value);
+        Factory::getApplication()->getDocument()->getWebAssetManager()
+            ->registerAndUseStyle('com_j2commerce.editview', 'media/com_j2commerce/css/administrator/editview.css');
 
-        $html = '<div class="j2commerce-product-edit-form pt-3"><div class="my-2 d-flex align-items-center"><span class="badge text-bg-info me-2 px-2">'.$count.'</span><strong>' . Text::_('COM_J2COMMERCE_SELECTED_PRODUCTS') . '</strong></div>';
-        $html .= '<table class="table table-sm"><thead><tr>'
+        $fieldName   = htmlspecialchars($this->name, ENT_QUOTES, 'UTF-8');
+        $clearTitle  = htmlspecialchars(Text::_('COM_J2COMMERCE_PRODUCT_CLEAR'), ENT_QUOTES, 'UTF-8');
+        $clearAll    = htmlspecialchars(Text::_('COM_J2COMMERCE_PRODUCTS_CLEAR_ALL'), ENT_QUOTES, 'UTF-8');
+
+        $html = '<div class="j2commerce-product-edit-form pt-3"><table class="table table-sm">'
+            . '<caption class="caption-top"><span class="badge text-bg-info me-2 px-2">' . \count($productIds) . '</span><strong>' . Text::_('COM_J2COMMERCE_SELECTED_PRODUCTS') . '</strong></caption>'
+            . '<thead><tr>'
             . '<th scope="col" class="w-10">' . Text::_('COM_J2COMMERCE_PRODUCT_FIELD_ID') . '</th>'
             . '<th scope="col">' . Text::_('COM_J2COMMERCE_PRODUCT_FIELD_NAME') . '</th>'
-            . '<th scope="col" class="text-end w-6"><button type="button" class="btn btn-sm btn-soft-danger" onclick="clearAllItems_' . $this->id . '()" title="' . Text::_('COM_J2COMMERCE_PRODUCTS_CLEAR_ALL') . '"><span class="icon-trash" aria-hidden="true"></span></button></th>'
-            . '<th class="w-1"><span class="visually-hidden">' . Text::_('COM_J2COMMERCE_REMOVE') . '</span></th>'
+            . '<th scope="col" class="text-end w-6"><span class="visually-hidden">' . Text::_('COM_J2COMMERCE_REMOVE') . '</span>'
+            . '<button type="button" class="btn btn-sm btn-soft-danger" data-j2c-clear-all title="' . $clearAll . '"><span class="icon-trash" aria-hidden="true"></span></button></th>'
             . '</tr></thead><tbody>';
 
-        foreach ($this->value as $index => $productId) {
-            $productName = isset($products[$productId])
-                ? htmlspecialchars($products[$productId]->title, ENT_QUOTES, 'UTF-8')
-                : (string) $productId;
+        foreach ($productIds as $index => $productId) {
+            $productName = htmlspecialchars(isset($products[$productId]) ? (string) $products[$productId]->title : (string) $productId, ENT_QUOTES, 'UTF-8');
+            $nameId      = $this->id . '_name_' . $index;
 
             $html .= '<tr>'
-                . '<td>' . (int) $productId . '</td>'
-                . '<td>' . $productName . '</td>'
-                . '<td class="text-end"><button type="button" class="btn btn-sm btn-soft-danger" onclick="removeItem_' . $this->id . '(' . (int) $productId . ')" title="' . Text::_('COM_J2COMMERCE_PRODUCT_CLEAR') . '"><span class="icon-trash" aria-hidden="true"></span></button></td>'
-                . '<td class="w-1"><input type="hidden" name="' . $fieldName . '[' . $index . ']" value="' . (int) $productId . '" id="' . $this->id . '_hidden_' . $index . '" data-title="' . $productName . '"></td>'
+                . '<td>' . $productId . '</td>'
+                . '<td id="' . $nameId . '">' . $productName
+                . '<input type="hidden" name="' . $fieldName . '[' . $index . ']" value="' . $productId . '" id="' . $this->id . '_hidden_' . $index . '" data-title="' . $productName . '"></td>'
+                . '<td class="text-end"><button type="button" class="btn btn-sm btn-soft-danger" data-j2c-remove="' . $productId . '" aria-describedby="' . $nameId . '" title="' . $clearTitle . '"><span class="icon-trash" aria-hidden="true"></span></button></td>'
                 . '</tr>';
         }
 
-        $html .= '</tbody></table></div>';
-
-        return $html;
+        return $html . '</tbody></table></div>';
     }
 
     protected function loadJavaScript()
@@ -108,84 +107,153 @@ class ModuleproductaddField extends ProductMultiselectField
         Text::script('COM_J2COMMERCE_PRODUCTS_CLEAR_ALL');
         Text::script('COM_J2COMMERCE_PRODUCT_CLEAR');
         Text::script('COM_J2COMMERCE_REMOVE');
+        Text::script('COM_J2COMMERCE_NO_PRODUCTS_SELECTED');
 
-        $fieldName = addslashes(htmlspecialchars($this->name, ENT_QUOTES, 'UTF-8'));
+        $fieldId   = json_encode((string) $this->id, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
+        $fieldName = json_encode((string) $this->name, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
 
         $initScript = <<<JS
         document.addEventListener('DOMContentLoaded', function() {
-            if (window.initItemMultiField) {
-                const handler = window.initItemMultiField('{$this->id}');
+            const fieldId = {$fieldId};
+            const fieldName = {$fieldName};
+            const tableContainer = document.getElementById(fieldId + '_table');
+            const status = document.getElementById(fieldId + '_status');
 
-                handler.customUpdateTable = function(selectedItems) {
-                    const tableContainer = document.getElementById('{$this->id}_table');
-                    if (!tableContainer) return;
+            if (!tableContainer || !window.initItemMultiField) return;
 
-                    tableContainer.innerHTML = '';
+            const handler = window.initItemMultiField(fieldId);
 
-                    if (selectedItems && selectedItems.length > 0) {
-                        const caption = handler.createElement('div', {
-                            className: 'my-2',
-                            innerHTML: '<strong>' + Joomla.Text._('COM_J2COMMERCE_SELECTED_PRODUCTS') + ' (' + selectedItems.length + '):</strong>'
-                        });
+            const announce = function(count) {
+                if (status) {
+                    status.textContent = count > 0
+                        ? Joomla.Text._('COM_J2COMMERCE_SELECTED_PRODUCTS') + ' (' + count + ')'
+                        : Joomla.Text._('COM_J2COMMERCE_NO_PRODUCTS_SELECTED');
+                }
+            };
 
-                        const table = handler.createElement('table', {
-                            className: 'table'
-                        });
+            const removeButtons = () => Array.from(tableContainer.querySelectorAll('[data-j2c-remove]'));
 
-                        const thead = handler.createElement('thead');
-                        const headerRow = handler.createElement('tr', {
-                            innerHTML: '<th class="w-10">' + Joomla.Text._('COM_J2COMMERCE_PRODUCT_FIELD_ID') + '</th>' +
-                                      '<th>' + Joomla.Text._('COM_J2COMMERCE_PRODUCT_FIELD_NAME') + '</th>' +
-                                      '<th class="text-end w-6">' +
-                                          '<button type="button" class="btn btn-sm btn-outline-danger" ' +
-                                                  'onclick="clearAllItems_{$this->id}()" ' +
-                                                  'title="' + Joomla.Text._('COM_J2COMMERCE_PRODUCTS_CLEAR_ALL') + '">' +
-                                              '<span class="icon-trash" aria-hidden="true"></span>' +
-                                          '</button>' +
-                                      '</th>' +
-                                      '<th class="w-1"><span class="visually-hidden">' + Joomla.Text._('COM_J2COMMERCE_REMOVE') + '</span></th>'
-                        });
+            tableContainer.addEventListener('click', function(event) {
+                if (event.target.closest('[data-j2c-clear-all]') && typeof window['clearAllItems_' + fieldId] === 'function') {
+                    window['clearAllItems_' + fieldId]();
+                    handler.customUpdateTable([]);
+                    tableContainer.focus();
+                    return;
+                }
 
-                        thead.appendChild(headerRow);
-                        table.appendChild(thead);
+                const removeBtn = event.target.closest('[data-j2c-remove]');
+                const itemId = removeBtn ? parseInt(removeBtn.dataset.j2cRemove, 10) : 0;
 
-                        const tbody = handler.createElement('tbody');
+                if (itemId > 0 && typeof window['removeItem_' + fieldId] === 'function') {
+                    const position = removeButtons().indexOf(removeBtn);
+                    window['removeItem_' + fieldId](itemId);
+                    const remaining = removeButtons();
+                    (remaining[Math.min(position, remaining.length - 1)] || tableContainer).focus();
+                }
+            });
 
-                        selectedItems.forEach((item, index) => {
-                            const row = handler.createElement('tr');
+            const trashButton = function(title, dataName, dataValue) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-sm btn-soft-danger';
+                btn.title = title;
+                btn.dataset[dataName] = dataValue;
+                const icon = document.createElement('span');
+                icon.className = 'icon-trash';
+                icon.setAttribute('aria-hidden', 'true');
+                btn.appendChild(icon);
+                return btn;
+            };
 
-                            const hiddenField = handler.createElement('input', {
-                                type: 'hidden',
-                                name: '{$fieldName}[' + index + ']',
-                                value: item.id,
-                                id: '{$this->id}_hidden_' + index
-                            });
+            const headerCell = function(text, className) {
+                const th = document.createElement('th');
+                th.scope = 'col';
+                if (className) th.className = className;
+                if (text) th.textContent = text;
+                return th;
+            };
 
-                            hiddenField.setAttribute('data-title', item.title);
+            handler.customUpdateTable = function(selectedItems) {
+                const items = (selectedItems || [])
+                    .map((item) => ({ id: parseInt(item.id, 10), title: String(item.title ?? '') }))
+                    .filter((item) => item.id > 0);
 
-                            row.innerHTML = '<td class="fw-bold">' + item.id + '</td>' +
-                                          '<td>' + handler.escapeHtml(item.title) + '</td>' +
-                                          '<td class="text-end">' +
-                                              '<button type="button" class="btn btn-sm btn-soft-danger" ' +
-                                                      'onclick="removeItem_{$this->id}(' + item.id + ')" ' +
-                                                      'title="' + Joomla.Text._('COM_J2COMMERCE_PRODUCT_CLEAR') + '">' +
-                                                  '<span class="icon-trash" aria-hidden="true"></span>' +
-                                              '</button>' +
-                                          '</td>';
+                tableContainer.replaceChildren();
+                announce(items.length);
 
-                            const hiddenCell = handler.createElement('td');
-                            hiddenCell.appendChild(hiddenField);
-                            row.appendChild(hiddenCell);
+                if (items.length === 0) {
+                    const empty = document.createElement('div');
+                    empty.className = 'my-2';
+                    empty.textContent = Joomla.Text._('COM_J2COMMERCE_NO_PRODUCTS_SELECTED');
+                    tableContainer.appendChild(empty);
+                    return;
+                }
 
-                            tbody.appendChild(row);
-                        });
+                const wrapper = document.createElement('div');
+                wrapper.className = 'j2commerce-product-edit-form pt-3';
 
-                        table.appendChild(tbody);
-                        tableContainer.appendChild(caption);
-                        tableContainer.appendChild(table);
-                    }
-                };
-            }
+                const table = document.createElement('table');
+                table.className = 'table table-sm';
+
+                const caption = document.createElement('caption');
+                caption.className = 'caption-top';
+                const badge = document.createElement('span');
+                badge.className = 'badge text-bg-info me-2 px-2';
+                badge.textContent = String(items.length);
+                const captionStrong = document.createElement('strong');
+                captionStrong.textContent = Joomla.Text._('COM_J2COMMERCE_SELECTED_PRODUCTS');
+                caption.append(badge, captionStrong);
+
+                const headerRow = document.createElement('tr');
+                const thRemove = headerCell('', 'text-end w-6');
+                const removeSr = document.createElement('span');
+                removeSr.className = 'visually-hidden';
+                removeSr.textContent = Joomla.Text._('COM_J2COMMERCE_REMOVE');
+                thRemove.append(removeSr, trashButton(Joomla.Text._('COM_J2COMMERCE_PRODUCTS_CLEAR_ALL'), 'j2cClearAll', ''));
+                headerRow.append(
+                    headerCell(Joomla.Text._('COM_J2COMMERCE_PRODUCT_FIELD_ID'), 'w-10'),
+                    headerCell(Joomla.Text._('COM_J2COMMERCE_PRODUCT_FIELD_NAME'), ''),
+                    thRemove
+                );
+
+                const thead = document.createElement('thead');
+                thead.appendChild(headerRow);
+
+                const tbody = document.createElement('tbody');
+
+                items.forEach((item, index) => {
+                    const row = document.createElement('tr');
+                    const nameId = fieldId + '_name_' + index;
+
+                    const idCell = document.createElement('td');
+                    idCell.textContent = String(item.id);
+
+                    const nameCell = document.createElement('td');
+                    nameCell.id = nameId;
+                    nameCell.textContent = item.title;
+
+                    const hiddenField = document.createElement('input');
+                    hiddenField.type = 'hidden';
+                    hiddenField.name = fieldName + '[' + index + ']';
+                    hiddenField.value = String(item.id);
+                    hiddenField.id = fieldId + '_hidden_' + index;
+                    hiddenField.setAttribute('data-title', item.title);
+                    nameCell.appendChild(hiddenField);
+
+                    const actionCell = document.createElement('td');
+                    actionCell.className = 'text-end';
+                    const removeBtn = trashButton(Joomla.Text._('COM_J2COMMERCE_PRODUCT_CLEAR'), 'j2cRemove', String(item.id));
+                    removeBtn.setAttribute('aria-describedby', nameId);
+                    actionCell.appendChild(removeBtn);
+
+                    row.append(idCell, nameCell, actionCell);
+                    tbody.appendChild(row);
+                });
+
+                table.append(caption, thead, tbody);
+                wrapper.appendChild(table);
+                tableContainer.appendChild(wrapper);
+            };
         });
 JS;
 

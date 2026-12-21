@@ -111,8 +111,9 @@ class ProductsHelper
 
         $query = $db->getQuery(true);
 
-        $groups  = Factory::getApplication()->getIdentity()->getAuthorisedViewLevels();
-        $nowDate = Factory::getDate()->toSql();
+        $groups        = Factory::getApplication()->getIdentity()->getAuthorisedViewLevels();
+        $nowDate       = Factory::getDate()->toSql();
+        $productSource = 'com_content';
 
         $query->select($db->quoteName('a.j2commerce_product_id'))
             ->from($db->quoteName('#__j2commerce_products', 'a'))
@@ -121,7 +122,9 @@ class ProductsHelper
                 $db->quoteName('#__content', 'c')
                 . ' ON ' . $db->quoteName('c.id')
                 . ' = ' . $db->quoteName('a.product_source_id')
+                . ' AND ' . $db->quoteName('a.product_source') . ' = :productSource'
             )
+            ->bind(':productSource', $productSource)
             ->join(
                 'LEFT',
                 $db->quoteName('#__categories', 'cat')
