@@ -4971,6 +4971,35 @@ class ProductHelper
                 ->where($db->quoteName('parent.id') . ' IN (' . $catidList . ')');
 
             $query->where($db->quoteName('id') . ' IN (' . $subQuery . ')');
+        } else {
+            // No categories configured: products and articles share the com_content tree, so
+            // offer only categories holding a visible product, plus their ancestors. Leaf ids are
+            // reduced to a distinct set first so the ancestor join runs per category, not per product.
+            $leafCats = $db->getQuery(true)
+                ->select('DISTINCT ' . $db->quoteName('a.catid'))
+                ->from($db->quoteName('#__j2commerce_products', 'p'))
+                ->join('INNER', $db->quoteName('#__content', 'a'), $db->quoteName('a.id') . ' = ' . $db->quoteName('p.product_source_id'))
+                ->where($db->quoteName('p.product_source') . ' = ' . $db->quote('com_content'))
+                ->where($db->quoteName('p.enabled') . ' = 1')
+                ->where($db->quoteName('p.visibility') . ' = 1')
+                ->where($db->quoteName('a.state') . ' = 1')
+                // Inlined: bound placeholders do not survive casting a subquery into its parent.
+                ->where($db->quoteName('a.access') . ' IN (' . implode(',', array_map('intval', $groups)) . ')');
+
+            $subQuery = $db->getQuery(true)
+                ->select('DISTINCT ' . $db->quoteName('anc.id'))
+                ->from('(' . $leafCats . ') AS ' . $db->quoteName('lc'))
+                ->join('INNER', $db->quoteName('#__categories', 'leaf'), $db->quoteName('leaf.id') . ' = ' . $db->quoteName('lc.catid'))
+                ->join(
+                    'INNER',
+                    $db->quoteName('#__categories', 'anc'),
+                    $db->quoteName('leaf.lft') . ' >= ' . $db->quoteName('anc.lft')
+                        . ' AND ' . $db->quoteName('leaf.lft') . ' <= ' . $db->quoteName('anc.rgt')
+                )
+                ->where($db->quoteName('leaf.published') . ' = 1')
+                ->where($db->quoteName('anc.extension') . ' = ' . $db->quote('com_content'));
+
+            $query->where($db->quoteName('id') . ' IN (' . $subQuery . ')');
         }
 
         $db->setQuery($query);
