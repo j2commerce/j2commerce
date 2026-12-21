@@ -2930,8 +2930,23 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
 
     public function capturePayPalOrder(string $paypalOrderId, string $orderId): array
     {
+        $placementLocks = [];
+
         try {
             $this->log('capturePayPalOrder: Starting capture - paypal_order_id: ' . $paypalOrderId . ', order_id: ' . $orderId);
+
+            // Placement on the same coupon or voucher is serialised from here until the order is
+            // stored, as confirmPayment() does for the other gateways. The buyer's return and the
+            // approval webhook both come through here, so one check covers both.
+            $placementLocks = RedemptionHelper::acquireLocks(RedemptionHelper::lockKeys($orderId));
+
+            if ($placementLocks === null) {
+                $placementLocks = [];
+                $this->log('capturePayPalOrder: placement locks not available - order_id: ' . $orderId, Log::ERROR);
+
+                // Nothing has been captured yet, so the webhook is told to try again.
+                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), 'transient' => true];
+            }
 
             $orderTable = Factory::getApplication()
                 ->bootComponent('com_j2commerce')
@@ -2985,6 +3000,14 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             // Not a failed order whose gift card value has gone back on the card (core rule). Checked
             // here rather than at the controller, so the approval webhook's capture is held to it too.
             if (($refusal = RedemptionHelper::blocksRepayment($orderTable)) !== null) {
+                return ['success' => false, 'error' => $refusal];
+            }
+
+            // Not an order whose coupon or voucher another order has used up since the confirm step.
+            // Refused before the capture call, so no money has moved.
+            if (($refusal = RedemptionHelper::blocksPlacement($orderTable)) !== null) {
+                $this->log('capturePayPalOrder: discount no longer redeemable - order_id: ' . $orderId . ': ' . $refusal, Log::ERROR);
+
                 return ['success' => false, 'error' => $refusal];
             }
 
@@ -3192,6 +3215,8 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             );
 
             return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), 'transient' => true];
+        } finally {
+            RedemptionHelper::releaseLocks($placementLocks);
         }
     }
 

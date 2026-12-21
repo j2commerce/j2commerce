@@ -15,6 +15,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Library\Plugins;
 // phpcs:enable PSR1.Files.SideEffects
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\RedemptionHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Layout\FileLayout;
@@ -38,6 +39,42 @@ class Payment extends CMSPlugin
         parent::__construct($subject, $config);
 
         $this->_base = new Base($subject, $config);
+    }
+
+    /**
+     * Runs a payment step that does not go through CheckoutController::confirmPayment() (a wallet or
+     * saved-card button, a browser-side capture) under the order's coupon and voucher locks, after
+     * refusing an order whose limits another order has used up. confirmPayment() does this for the
+     * payments it dispatches; an endpoint of the plugin's own must do it itself, before the money
+     * moves and with the locks held until the order is stored.
+     *
+     * @param   string    $orderId    The order_id (varchar) being paid.
+     * @param   callable  $placement  Takes no arguments; charges or captures and stores the order.
+     *
+     * @return  array  The refusal as ['success' => false, 'error' => ...] (with 'transient' => true when
+     *                 only the locks were unavailable), otherwise whatever $placement returns.
+     */
+    protected function withRedemptionGuard(string $orderId, callable $placement): array
+    {
+        $locks = RedemptionHelper::acquireLocks(RedemptionHelper::lockKeys($orderId));
+
+        if ($locks === null) {
+            Factory::getApplication()->getLanguage()->load('com_j2commerce', JPATH_ADMINISTRATOR);
+
+            return ['success' => false, 'error' => Text::_('COM_J2COMMERCE_ERR_REDEMPTION_BUSY'), 'transient' => true];
+        }
+
+        try {
+            $order = RedemptionHelper::loadOrder($orderId);
+
+            if ($order && ($refusal = RedemptionHelper::blocksPlacement($order)) !== null) {
+                return ['success' => false, 'error' => $refusal];
+            }
+
+            return $placement();
+        } finally {
+            RedemptionHelper::releaseLocks($locks);
+        }
     }
 
     /**
