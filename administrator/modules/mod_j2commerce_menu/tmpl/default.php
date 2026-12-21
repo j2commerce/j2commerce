@@ -12,6 +12,9 @@ defined('_JEXEC') or die;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Router\Route;
 
+$esc  = static fn (mixed $value): string => htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+$href = static fn (mixed $link): string => \is_string($link) && str_starts_with($link, 'index.php') ? Route::_($link) : '#';
+
 $hideLinks = $app->getInput()->getBool('hidemainmenu');
 
 if ($hideLinks || empty($menuItems)) {
@@ -51,24 +54,24 @@ $wa->registerAndUseScript(
     <button class="d-flex align-items-center ps-0 py-0 border-0 bg-transparent j2commerce-offcanvas-toggle"
             data-bs-toggle="offcanvas"
             type="button"
-            title="<?php echo Text::_('COM_J2COMMERCE'); ?>">
+            title="<?php echo $esc(Text::_('COM_J2COMMERCE')); ?>">
         <div class="header-item-icon">
             <span class="fa-solid fa-cart-shopping" aria-hidden="true"></span>
         </div>
         <div class="header-item-text">
-            <?php echo Text::_('COM_J2COMMERCE'); ?>
+            <?php echo $esc(Text::_('COM_J2COMMERCE')); ?>
         </div>
     </button>
 </div>
 
 <div class="offcanvas offcanvas-end sidebar-wrapper j2commerce-offcanvas" tabindex="-1"
-     aria-label="<?php echo Text::_('COM_J2COMMERCE'); ?>">
+     aria-label="<?php echo $esc(Text::_('COM_J2COMMERCE')); ?>">
     <div class="offcanvas-header">
         <h5 class="offcanvas-title d-flex align-items-center gap-2">
             <span class="fa-solid fa-cart-shopping" aria-hidden="true"></span>
-            <?php echo Text::_('COM_J2COMMERCE'); ?>
+            <?php echo $esc(Text::_('COM_J2COMMERCE')); ?>
         </h5>
-        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="<?php echo Text::_('JCLOSE'); ?>"></button>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="<?php echo $esc(Text::_('JCLOSE')); ?>"></button>
     </div>
     <div class="offcanvas-body p-0">
         <ul class="nav flex-column j2c-nav j2commerce-nav">
@@ -78,20 +81,20 @@ $wa->registerAndUseScript(
                     <li class="item item-level-1 parent<?php echo $isExpanded ? ' mm-active' : ''; ?>">
                         <a class="has-arrow" href="#">
                             <?php if (!empty($item['icon'])) : ?>
-                                <span class="<?php echo $item['icon']; ?> fa-fw" aria-hidden="true"></span>
+                                <span class="<?php echo $esc($item['icon']); ?> fa-fw" aria-hidden="true"></span>
                             <?php endif; ?>
-                            <span class="sidebar-item-title"><?php echo Text::_($item['title']); ?></span>
+                            <span class="sidebar-item-title"><?php echo $esc(Text::_($item['title'])); ?></span>
                         </a>
                         <ul class="collapse-level-1 mm-collapse">
                             <?php foreach ($item['children'] as $child) : ?>
                                 <?php $isActive = (($child['view'] ?? '') === $currentView); ?>
                                 <li class="item item-level-2">
                                     <a class="no-dropdown<?php echo $isActive ? ' mm-active' : ''; ?>"
-                                       href="<?php echo Route::_($child['link']); ?>">
+                                       href="<?php echo $href($child['link']); ?>">
                                         <?php if (!empty($child['icon'])) : ?>
-                                            <span class="<?php echo $child['icon']; ?> fa-fw" aria-hidden="true"></span>
+                                            <span class="<?php echo $esc($child['icon']); ?> fa-fw" aria-hidden="true"></span>
                                         <?php endif; ?>
-                                        <span class="sidebar-item-title"><?php echo Text::_($child['title']); ?></span>
+                                        <span class="sidebar-item-title"><?php echo $esc(Text::_($child['title'])); ?></span>
                                     </a>
                                 </li>
                             <?php endforeach; ?>
@@ -101,11 +104,11 @@ $wa->registerAndUseScript(
                     <?php $isActive = (($item['view'] ?? '') === $currentView); ?>
                     <li class="item item-level-1">
                         <a class="no-dropdown<?php echo $isActive ? ' mm-active' : ''; ?>"
-                           href="<?php echo Route::_($item['link']); ?>">
+                           href="<?php echo $href($item['link']); ?>">
                             <?php if (!empty($item['icon'])) : ?>
-                                <span class="<?php echo $item['icon']; ?> fa-fw" aria-hidden="true"></span>
+                                <span class="<?php echo $esc($item['icon']); ?> fa-fw" aria-hidden="true"></span>
                             <?php endif; ?>
-                            <span class="sidebar-item-title"><?php echo Text::_($item['title']); ?></span>
+                            <span class="sidebar-item-title"><?php echo $esc(Text::_($item['title'])); ?></span>
                         </a>
                     </li>
                 <?php endif; ?>
