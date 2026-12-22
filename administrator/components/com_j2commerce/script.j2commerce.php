@@ -888,6 +888,7 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
         $this->removeLegacyDebugLog();
         $this->splitLimitOrderstatuses();
         $this->seedDownloadOrderstatuses();
+        $this->grantPendingDownloads();
 
         $this->debugLog("=== POSTFLIGHT END ===");
 
@@ -1021,8 +1022,22 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
             }
 
             $this->debugLog('DOWNLOAD STATUSES: seeded');
+        } catch (\Throwable $e) {
+            // Seeding must never abort a package install; both readers keep their own fallback.
+            $this->debugLog('DOWNLOAD STATUSES: seed failed (see the j2commerce log)');
+            Log::add('Download order status seed failed: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
+        }
+    }
 
-            // Orders already in a seeded status get no grant until their status changes again.
+    /**
+     * Download access is otherwise granted only on a status change, so an order already sitting in
+     * a listed status when the list was seeded or edited stays ungranted. Unattended, this covers
+     * only statuses whose type says the payment run finished; saving the options also covers the
+     * other listed statuses, except New.
+     */
+    private function grantPendingDownloads(): void
+    {
+        try {
             // The namespace does not autoload on a fresh install, so the grant's helpers are loaded by path.
             $helpers = [
                 DownloadHelper::class     => 'DownloadHelper',
@@ -1040,17 +1055,27 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
 
             // The pre-update class may already be loaded in this request and has no such method.
             if (!method_exists(DownloadHelper::class, 'grantPendingDownloads')) {
-                $this->debugLog('DOWNLOAD STATUSES: pending grant skipped - save the component options to run it');
+                $this->debugLog('PENDING DOWNLOADS: helper unavailable - save the component options to run the grant');
 
                 return;
             }
 
-            $granted = DownloadHelper::grantPendingDownloads($ids);
-            $this->debugLog('DOWNLOAD STATUSES: granted pending downloads on ' . $granted . ' order(s)');
+            $db    = Factory::getContainer()->get(DatabaseInterface::class);
+            $query = $db->getQuery(true)
+                ->select($db->quoteName('params'))
+                ->from($db->quoteName('#__extensions'))
+                ->where($db->quoteName('element') . ' = ' . $db->quote('com_j2commerce'))
+                ->where($db->quoteName('type') . ' = ' . $db->quote('component'));
+
+            $value  = (new Registry((string) $db->setQuery($query)->loadResult()))->get('download_orderstatuses', []);
+            $listed = array_map('intval', \is_array($value) ? $value : explode(',', (string) $value));
+            $ids    = array_intersect($listed, OrderStatusHelper::idsOfTypes(...OrderStatusHelper::FINALIZED_TYPES));
+
+            $this->debugLog('PENDING DOWNLOADS: granted on ' . DownloadHelper::grantPendingDownloads($ids) . ' order(s)');
         } catch (\Throwable $e) {
-            // Seeding must never abort a package install; both readers keep their own fallback.
-            $this->debugLog('DOWNLOAD STATUSES: seed failed (see the j2commerce log)');
-            Log::add('Download order status seed failed: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
+            // Must never abort a package install; the next save of the options runs the grant again.
+            $this->debugLog('PENDING DOWNLOADS: grant failed (see the j2commerce log)');
+            Log::add('Pending download grant failed: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
         }
     }
 

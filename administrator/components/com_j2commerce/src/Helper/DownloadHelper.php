@@ -203,6 +203,10 @@ final class DownloadHelper
                 . $db->quoteName('d.access_granted') . ' = :nullDate OR '
                 . $db->quoteName('d.access_granted') . ' = ' . $db->quote('0000-00-00 00:00:00') . ')')
             ->whereIn($db->quoteName('o.order_state_id'), $statusIds)
+            // The core New row is left out by name as well, for a store where its type was never set.
+            ->where($db->quoteName('o.order_state_id') . ' NOT IN (SELECT ' . $db->quoteName('j2commerce_orderstatus_id')
+                . ' FROM ' . $db->quoteName('#__j2commerce_orderstatuses')
+                . ' WHERE ' . $db->quoteName('orderstatus_name') . ' = ' . $db->quote('J2COMMERCE_NEW') . ')')
             ->bind(':nullDate', $nullDate);
 
         $orderIds = $db->setQuery($query)->loadColumn();
