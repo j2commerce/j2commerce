@@ -16,6 +16,8 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\AttachmentDenyFileHelpe
 use J2Commerce\Component\J2commerce\Administrator\Helper\CoreTemplateSyncHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\DownloadHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\InventoryHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\OrderHistoryHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\StockCommittedSeedHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\VersionHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ZoneDataHelper;
@@ -1019,6 +1021,32 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
             }
 
             $this->debugLog('DOWNLOAD STATUSES: seeded');
+
+            // Orders already in a seeded status get no grant until their status changes again.
+            // The namespace does not autoload on a fresh install, so the grant's helpers are loaded by path.
+            $helpers = [
+                DownloadHelper::class     => 'DownloadHelper',
+                OrderHistoryHelper::class => 'OrderHistoryHelper',
+                OrderStatusHelper::class  => 'OrderStatusHelper',
+            ];
+
+            foreach ($helpers as $class => $file) {
+                $helperFile = JPATH_ADMINISTRATOR . '/components/com_j2commerce/src/Helper/' . $file . '.php';
+
+                if (!class_exists($class) && file_exists($helperFile)) {
+                    require_once $helperFile;
+                }
+            }
+
+            // The pre-update class may already be loaded in this request and has no such method.
+            if (!method_exists(DownloadHelper::class, 'grantPendingDownloads')) {
+                $this->debugLog('DOWNLOAD STATUSES: pending grant skipped - save the component options to run it');
+
+                return;
+            }
+
+            $granted = DownloadHelper::grantPendingDownloads($ids);
+            $this->debugLog('DOWNLOAD STATUSES: granted pending downloads on ' . $granted . ' order(s)');
         } catch (\Throwable $e) {
             // Seeding must never abort a package install; both readers keep their own fallback.
             $this->debugLog('DOWNLOAD STATUSES: seed failed (see the j2commerce log)');

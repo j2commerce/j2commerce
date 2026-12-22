@@ -18,6 +18,7 @@ use J2Commerce\Component\J2commerce\Administrator\Field\TrackingscriptField;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CartHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ComponentParamsHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CurrencyHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\DownloadHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ProductTypeHelper;
 use J2Commerce\Component\J2commerce\Administrator\SetupGuide\SetupGuideHelper;
@@ -32,6 +33,7 @@ use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Component\Router\RouterViewConfiguration;
 use Joomla\CMS\Document\HtmlDocument;
 use Joomla\CMS\Event\Menu\AfterGetMenuTypeOptionsEvent;
+use Joomla\CMS\Event\Model\AfterSaveEvent;
 use Joomla\CMS\Event\Model\BeforeSaveEvent;
 use Joomla\CMS\Event\Module\AfterModuleListEvent;
 use Joomla\CMS\Event\Result\ResultAwareInterface;
@@ -136,6 +138,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             'onAfterRender'                      => 'onAfterRender',
             'onContentPrepare'                   => 'onContentPrepare',
             'onContentBeforeSave'                => 'onContentBeforeSave',
+            'onExtensionAfterSave'               => 'onExtensionAfterSave',
             'onUserLogin'                        => 'onUserLogin',
             'onBeforeCompileHead'                => ['onBeforeCompileHead', Priority::LOW],
             'onJ2CommerceAfterUpdateCart'        => 'onJ2CommerceAfterUpdateCart',
@@ -758,6 +761,25 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         }
 
         TrackingscriptField::preserveOmitted($event->getItem(), (array) $event->getData());
+    }
+
+    /** A status added to Download Order Statuses also has to release the orders already in it. */
+    public function onExtensionAfterSave(AfterSaveEvent $event): void
+    {
+        $table = $event->getItem();
+
+        if ($event->getContext() !== 'com_config.component' || ($table->element ?? '') !== 'com_j2commerce') {
+            return;
+        }
+
+        // Read from the saved row: ComponentHelper still holds the pre-save params in this request.
+        $value = (new Registry($table->params))->get('download_orderstatuses', []);
+
+        try {
+            DownloadHelper::grantPendingDownloads(\is_array($value) ? $value : explode(',', (string) $value));
+        } catch (\Throwable $e) {
+            Log::add('Pending download grant failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
+        }
     }
 
     /**
