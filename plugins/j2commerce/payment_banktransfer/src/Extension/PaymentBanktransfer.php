@@ -18,6 +18,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\OrderHistoryHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderPayGrantHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderPaymentHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\RedemptionHelper;
 use J2Commerce\Component\J2commerce\Administrator\Library\Plugins\Base;
 use J2Commerce\Component\J2commerce\Administrator\Library\Plugins\Payment;
 use J2Commerce\Component\J2commerce\Administrator\Library\Plugins\PluginLayoutTrait;
@@ -269,11 +270,12 @@ final class PaymentBanktransfer extends CMSPlugin implements SubscriberInterface
 
     private function postPaymentProcess(object $data): string
     {
-        if (!Session::checkToken()) {
+        // The order is placed by the payment form's own post, the request the checkout's submit-time checks ran on.
+        if (Factory::getApplication()->getInput()->getMethod() !== 'POST' || !Session::checkToken()) {
             return json_encode(['error' => Text::_('JINVALID_TOKEN')]);
         }
 
-        return json_encode($this->processPayment());
+        return json_encode($this->processPayment((string) ($data->order_id ?? '')));
     }
 
     private function postPaymentError(\stdClass $vars): string
@@ -283,15 +285,23 @@ final class PaymentBanktransfer extends CMSPlugin implements SubscriberInterface
         return $this->resolvePluginLayout('message', ['vars' => $vars]);
     }
 
-    private function processPayment(): array
+    /** Settles the order the checkout dispatched; a request naming another order is refused. */
+    private function processPayment(string $orderId): array
     {
-        $app     = Factory::getApplication();
-        $orderId = $app->getInput()->getString('order_id');
-        $json    = [];
+        $requested = Factory::getApplication()->getInput()->getString('order_id', '');
+        $requested = \is_string($requested) ? trim($requested) : null;
+        $json      = [];
 
         $order = $this->createOrderTable();
 
-        if (!$order->load(['order_id' => $orderId])) {
+        if (
+            $requested === null
+            || $orderId === ''
+            || !$order->load(['order_id' => $orderId])
+            || ($requested !== ''
+                && $requested !== (string) $order->order_id
+                && $requested !== (string) $order->j2commerce_order_id)
+        ) {
             $json['error'] = strip_tags(J2htmlHelper::translateKey($this->params->get('onerrorpayment', Text::_('PLG_J2COMMERCE_PAYMENT_BANKTRANSFER_ORDER_NOT_FOUND'))));
 
             return $json;
@@ -313,6 +323,38 @@ final class PaymentBanktransfer extends CMSPlugin implements SubscriberInterface
             return $json;
         }
 
+        // An order still at New is placed here, so its coupon and voucher limits are read again
+        // under their locks, held until the order is stored.
+        $locks = $isNew ? RedemptionHelper::acquireLocks(RedemptionHelper::lockKeys($orderId)) : [];
+
+        if ($locks === null) {
+            return ['error' => Text::_('COM_J2COMMERCE_ERR_REDEMPTION_BUSY')];
+        }
+
+        try {
+            // Read again under the locks: a request that waited for them may find the order already placed.
+            if (
+                $isNew
+                && (!$order->load(['order_id' => $orderId])
+                    || $order->orderpayment_type !== $this->_element
+                    || OrderStatusHelper::getType((int) $order->order_state_id) !== OrderStatusHelper::TYPE_NEW)
+            ) {
+                return ['error' => strip_tags(J2htmlHelper::translateKey($this->params->get('onerrorpayment', Text::_('PLG_J2COMMERCE_PAYMENT_BANKTRANSFER_ORDER_NOT_FOUND'))))];
+            }
+
+            if (($refusal = RedemptionHelper::blocksPlacement($order)) !== null) {
+                return ['error' => $refusal];
+            }
+
+            return $this->storeOrder($order);
+        } finally {
+            RedemptionHelper::releaseLocks($locks);
+        }
+    }
+
+    private function storeOrder(object $order): array
+    {
+        $json        = [];
         $bankDetails = J2htmlHelper::translateKey($this->params->get('bank_details', ''));
 
         if (\strlen($bankDetails) > 5) {
