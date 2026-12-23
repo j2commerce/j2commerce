@@ -16,6 +16,8 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\AttachmentDenyFileHelpe
 use J2Commerce\Component\J2commerce\Administrator\Helper\CoreTemplateSyncHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\DownloadHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\InventoryHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\OrderHistoryHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\StockCommittedSeedHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\VersionHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ZoneDataHelper;
@@ -886,6 +888,7 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
         $this->removeLegacyDebugLog();
         $this->splitLimitOrderstatuses();
         $this->seedDownloadOrderstatuses();
+        $this->grantPendingDownloads();
 
         $this->debugLog("=== POSTFLIGHT END ===");
 
@@ -1023,6 +1026,56 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
             // Seeding must never abort a package install; both readers keep their own fallback.
             $this->debugLog('DOWNLOAD STATUSES: seed failed (see the j2commerce log)');
             Log::add('Download order status seed failed: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
+        }
+    }
+
+    /**
+     * Download access is otherwise granted only on a status change, so an order already sitting in
+     * a listed status when the list was seeded or edited stays ungranted. Unattended, this covers
+     * only statuses whose type says the payment run finished; saving the options also covers the
+     * other listed statuses, except New.
+     */
+    private function grantPendingDownloads(): void
+    {
+        try {
+            // The namespace does not autoload on a fresh install, so the grant's helpers are loaded by path.
+            $helpers = [
+                DownloadHelper::class     => 'DownloadHelper',
+                OrderHistoryHelper::class => 'OrderHistoryHelper',
+                OrderStatusHelper::class  => 'OrderStatusHelper',
+            ];
+
+            foreach ($helpers as $class => $file) {
+                $helperFile = JPATH_ADMINISTRATOR . '/components/com_j2commerce/src/Helper/' . $file . '.php';
+
+                if (!class_exists($class) && file_exists($helperFile)) {
+                    require_once $helperFile;
+                }
+            }
+
+            // The pre-update class may already be loaded in this request and has no such method.
+            if (!method_exists(DownloadHelper::class, 'grantPendingDownloads')) {
+                $this->debugLog('PENDING DOWNLOADS: helper unavailable - save the component options to run the grant');
+
+                return;
+            }
+
+            $db    = Factory::getContainer()->get(DatabaseInterface::class);
+            $query = $db->getQuery(true)
+                ->select($db->quoteName('params'))
+                ->from($db->quoteName('#__extensions'))
+                ->where($db->quoteName('element') . ' = ' . $db->quote('com_j2commerce'))
+                ->where($db->quoteName('type') . ' = ' . $db->quote('component'));
+
+            $value  = (new Registry((string) $db->setQuery($query)->loadResult()))->get('download_orderstatuses', []);
+            $listed = array_map('intval', \is_array($value) ? $value : explode(',', (string) $value));
+            $ids    = array_intersect($listed, OrderStatusHelper::idsOfTypes(...OrderStatusHelper::FINALIZED_TYPES));
+
+            $this->debugLog('PENDING DOWNLOADS: granted on ' . DownloadHelper::grantPendingDownloads($ids) . ' order(s)');
+        } catch (\Throwable $e) {
+            // Must never abort a package install; the next save of the options runs the grant again.
+            $this->debugLog('PENDING DOWNLOADS: grant failed (see the j2commerce log)');
+            Log::add('Pending download grant failed: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
         }
     }
 

@@ -181,6 +181,57 @@ final class DownloadHelper
         );
     }
 
+    /** Grants orders already sitting in one of the given statuses; a status change is the only other trigger. */
+    public static function grantPendingDownloads(array $statusIds): int
+    {
+        $statusIds = array_filter(array_map('intval', $statusIds), static fn (int $id): bool => $id > 0);
+        // An order is created in a New-type status before its download rows exist, so the status path never grants there.
+        $statusIds = array_values(array_unique(array_diff($statusIds, OrderStatusHelper::idsOfType(OrderStatusHelper::TYPE_NEW))));
+
+        if ($statusIds === []) {
+            return 0;
+        }
+
+        $db       = Factory::getContainer()->get(DatabaseInterface::class);
+        $nullDate = $db->getNullDate();
+
+        $query = $db->getQuery(true)
+            ->select('DISTINCT ' . $db->quoteName('d.order_id'))
+            ->from($db->quoteName('#__j2commerce_orderdownloads', 'd'))
+            ->join('INNER', $db->quoteName('#__j2commerce_orders', 'o'), $db->quoteName('o.order_id') . ' = ' . $db->quoteName('d.order_id'))
+            ->where('(' . $db->quoteName('d.access_granted') . ' IS NULL OR '
+                . $db->quoteName('d.access_granted') . ' = :nullDate OR '
+                . $db->quoteName('d.access_granted') . ' = ' . $db->quote('0000-00-00 00:00:00') . ')')
+            ->whereIn($db->quoteName('o.order_state_id'), $statusIds)
+            // The core New row is left out by name as well, for a store where its type was never set.
+            ->where($db->quoteName('o.order_state_id') . ' NOT IN (SELECT ' . $db->quoteName('j2commerce_orderstatus_id')
+                . ' FROM ' . $db->quoteName('#__j2commerce_orderstatuses')
+                . ' WHERE ' . $db->quoteName('orderstatus_name') . ' = ' . $db->quote('J2COMMERCE_NEW') . ')')
+            ->bind(':nullDate', $nullDate);
+
+        $orderIds = $db->setQuery($query)->loadColumn();
+        $deadline = microtime(true) + 10;
+        $granted  = 0;
+
+        foreach ($orderIds as $orderId) {
+            // ponytail: 10 s budget; granted rows leave the query, so the next options save resumes.
+            if (microtime(true) >= $deadline) {
+                Log::add(
+                    \sprintf('Pending download grant paused: %d of %d orders done; save the J2Commerce options to continue.', $granted, \count($orderIds)),
+                    Log::ERROR,
+                    'com_j2commerce'
+                );
+
+                break;
+            }
+
+            self::grantDownloads((string) $orderId);
+            $granted++;
+        }
+
+        return $granted;
+    }
+
     /**
      * Reset download limits (limit_count = 0) for all downloads in an order.
      */
