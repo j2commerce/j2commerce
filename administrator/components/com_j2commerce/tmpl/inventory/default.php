@@ -30,7 +30,8 @@ $user = $app->getIdentity();
 $wa->useScript('core')
     ->useScript('multiselect')
     ->useScript('table.columns')
-    ->useScript('keepalive');
+    ->useScript('keepalive')
+    ->useScript('showon');
 
 $listOrder = $this->escape($this->state->get('list.ordering'));
 $listDirn  = $this->escape($this->state->get('list.direction'));
@@ -49,6 +50,13 @@ Text::script('COM_J2COMMERCE_SHOW_VARIANTS');
 Text::script('COM_J2COMMERCE_HIDE_VARIANTS');
 Text::script('COM_J2COMMERCE_INVENTORY_BATCH_NO_SELECTION');
 Text::script('COM_J2COMMERCE_INVENTORY_BATCH_NO_FIELDS');
+
+// Stock Status applies only while the row manages stock.
+$stockStatusShowon = static fn (string $field): string => htmlspecialchars(
+    json_encode([['field' => 'jform[' . $field . ']', 'values' => ['1'], 'sign' => '=', 'op' => '']]),
+    ENT_QUOTES,
+    'UTF-8'
+);
 
 ?>
 
@@ -203,15 +211,16 @@ Text::script('COM_J2COMMERCE_INVENTORY_BATCH_NO_FIELDS');
                                             // Render the field with unique name and proper value
                                             $manageStockHtml = $form->renderField('manage_stock', null, $manageStockValue, null, null, null, ['hiddenLabel' => true]);
 
-                                            // Replace name and id to be unique for this row
+                                            // Replace name and id to be unique for this row. The switcher appends the option
+                                            // index to the id, so the trailing separator keeps row 5 apart from row 50.
                                             $manageStockHtml = str_replace(
                                                 'name="jform[manage_stock]"',
                                                 'name="jform[' . $manageStockFieldName . ']"',
                                                 $manageStockHtml
                                             );
                                             $manageStockHtml = str_replace(
-                                                'id="jform_manage_stock',
-                                                'id="jform_' . $manageStockFieldName,
+                                                ['id="jform_manage_stock', 'for="jform_manage_stock'],
+                                                ['id="jform_' . $manageStockFieldName . '_', 'for="jform_' . $manageStockFieldName . '_'],
                                                 $manageStockHtml
                                             );
 
@@ -232,8 +241,8 @@ Text::script('COM_J2COMMERCE_INVENTORY_BATCH_NO_FIELDS');
                                                 ['name="jform[availability_' . $item->j2commerce_product_id . ']"', 'id="jform_availability_' . $item->j2commerce_product_id . '"'],
                                                 $availabilityHtml
                                             );
-                                            echo $availabilityHtml;
                                             ?>
+                                            <div data-showon='<?php echo $stockStatusShowon('manage_stock_' . (int) $item->j2commerce_product_id); ?>'><?php echo $availabilityHtml; ?></div>
                                         <?php else : ?>
                                             <select class="form-select stock-select">
                                                 <option value="1" <?php echo ($item->availability == 1) ? 'selected' : ''; ?>>
@@ -319,8 +328,8 @@ Text::script('COM_J2COMMERCE_INVENTORY_BATCH_NO_FIELDS');
                                                                 $variantManageStockHtml
                                                             );
                                                             $variantManageStockHtml = str_replace(
-                                                                'id="jform_manage_stock',
-                                                                'id="jform_variant_manage_stock_' . $variant->j2commerce_variant_id,
+                                                                ['id="jform_manage_stock', 'for="jform_manage_stock'],
+                                                                ['id="jform_variant_manage_stock_' . $variant->j2commerce_variant_id . '_', 'for="jform_variant_manage_stock_' . $variant->j2commerce_variant_id . '_'],
                                                                 $variantManageStockHtml
                                                             );
                                                             echo $variantManageStockHtml;
@@ -333,6 +342,7 @@ Text::script('COM_J2COMMERCE_INVENTORY_BATCH_NO_FIELDS');
                                                     </div>
 
                                                     <div class="col-md-2">
+                                                        <div data-showon='<?php echo $stockStatusShowon('variant_manage_stock_' . (int) $variant->j2commerce_variant_id); ?>'>
                                                         <label class="form-label small fw-bold"><?php echo Text::_('COM_J2COMMERCE_VARIANTS_STOCK_STATUS'); ?></label>
                                                         <?php if ($variantForm) : ?>
                                                             <?php
@@ -354,6 +364,7 @@ Text::script('COM_J2COMMERCE_INVENTORY_BATCH_NO_FIELDS');
                                                                 </option>
                                                             </select>
                                                         <?php endif; ?>
+                                                        </div>
                                                     </div>
 
                                                     <div class="col-md-2 text-end">

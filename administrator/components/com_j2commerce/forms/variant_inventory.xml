@@ -57,6 +57,7 @@
             label="COM_J2COMMERCE_PRODUCT_STOCK_STATUS"
             class="form-select"
             default="1"
+            showon="manage_stock:1"
         >
             <option value="0">COM_J2COMMERCE_OUT_OF_STOCK</option>
             <option value="1">COM_J2COMMERCE_IN_STOCK</option>

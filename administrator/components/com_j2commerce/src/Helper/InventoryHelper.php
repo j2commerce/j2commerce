@@ -101,23 +101,22 @@ class InventoryHelper
     /**
      * Has the store owner marked this variant out of stock?
      *
-     * `availability` is the owner-authored Stock Status select, and it used to be read only
-     * inside validateStock() — which unmanaged variants never reach. That made the control
-     * inert for them: it stored the choice and nothing consulted it. It is authoritative now,
-     * whether or not stock is managed.
+     * `availability` is the owner-authored Stock Status select. It applies only while the
+     * variant manages stock: an unmanaged variant is always in stock, whatever the row holds,
+     * and the admin forms hide the select for it.
      *
      * Only an explicit 0 counts. NULL means the row predates the column being maintained, and
      * empty()/!$value would read those as out of stock and strand every one of them.
      *
-     * @param   object  $variant  The variant object with an availability property.
+     * @param   object  $variant  The variant object with manage_stock and availability properties.
      *
-     * @return  bool  True when the owner set Stock Status to Out of Stock.
+     * @return  bool  True when stock is managed and the owner set Stock Status to Out of Stock.
      *
      * @since   6.6.0
      */
     public static function isMarkedOutOfStock(object $variant): bool
     {
-        return isset($variant->availability) && (int) $variant->availability === 0;
+        return self::isManagingStock($variant) && isset($variant->availability) && (int) $variant->availability === 0;
     }
 
     /**
@@ -320,7 +319,7 @@ class InventoryHelper
      */
     public static function checkStockStatus(object $variant, int $quantity): bool
     {
-        // The owner's own switch outranks every rule below it.
+        // Out Of Stock set by the owner (stock-managed variants only) outranks quantity and backorders.
         if (self::isMarkedOutOfStock($variant)) {
             return false;
         }
@@ -379,16 +378,24 @@ class InventoryHelper
     /**
      * Check if a variant is in stock.
      *
-     * Simple check for stock > 0 OR backorders allowed.
+     * True when stock is not managed. Otherwise the owner's Out Of Stock wins, then backorders, then quantity.
      *
      * @param   object  $variant  The variant object.
      *
-     * @return  bool  True if in stock or backorders allowed.
+     * @return  bool  True if in stock.
      *
      * @since   6.0.0
      */
     public static function isInStock(object $variant): bool
     {
+        if (!self::isManagingStock($variant)) {
+            return true;
+        }
+
+        if (self::isMarkedOutOfStock($variant)) {
+            return false;
+        }
+
         // If backorders are allowed, always considered "in stock"
         if (self::isBackorderAllowed($variant)) {
             return true;

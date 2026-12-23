@@ -34,6 +34,10 @@ $textFieldDefaults = ['value' => '', 'onchange' => '', 'disabled' => false, 'rea
 $fancySelectDefaults = ['multiple' => false, 'autofocus' => false, 'onchange' => '', 'dataAttribute' => '', 'readonly' => false, 'disabled' => false, 'hint' => '', 'required' => false];
 $checkboxDefaults = ['disabled' => false, 'required' => false, 'autofocus' => false, 'onclick' => '', 'onchange' => '', 'dataAttribute' => ''];
 
+Factory::getApplication()->getDocument()->getWebAssetManager()->useScript('showon');
+
+// Stock Status applies only while the product manages stock.
+$stockStatusShowon = json_encode([['field' => $formPrefix . '[manage_stock]', 'values' => ['1'], 'sign' => '=', 'op' => '']]);
 ?>
 <div class="j2commerce-product-inventory">
     <fieldset class="options-form">
@@ -67,7 +71,7 @@ $checkboxDefaults = ['disabled' => false, 'required' => false, 'autofocus' => fa
                 </div>
             </div>
 
-            <div class="control-group align-items-center">
+            <div class="control-group align-items-center" data-showon='<?php echo htmlspecialchars($stockStatusShowon, ENT_QUOTES, 'UTF-8'); ?>'>
                 <div class="control-label">
                     <label id="j2commerce-product-stock-status-select-group-lbl" for="j2commerce-product-stock-status-select-group"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_STOCK_STATUS');?></label>
                 </div>
