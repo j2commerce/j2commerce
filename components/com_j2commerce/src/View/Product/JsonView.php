@@ -15,6 +15,7 @@ namespace J2Commerce\Component\J2commerce\Site\View\Product;
 \defined('_JEXEC') or die;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\CurrencyHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\InventoryHelper;
 use J2Commerce\Component\J2commerce\Site\Helper\RouteHelper;
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\MVC\View\GenericDataException;
@@ -47,10 +48,7 @@ class JsonView extends BaseJsonView
         $sku   = isset($item->variant->sku) ? (string) $item->variant->sku : null;
         $price = isset($item->variant->price) ? (float) $item->variant->price : null;
 
-        $inStock = null;
-        if (isset($item->variant->availability)) {
-            $inStock = (int) $item->variant->availability > 0;
-        }
+        $inStock = isset($item->variant) ? InventoryHelper::checkStockStatus($item->variant, 1) : null;
 
         $this->_output = [
             'product' => [
