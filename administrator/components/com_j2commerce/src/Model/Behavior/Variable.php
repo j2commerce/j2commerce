@@ -505,8 +505,11 @@ class Variable implements ProductApiHandlerInterface
 
         // Check stock availability per variant
         foreach ($product->variants as &$variant) {
-            $quantity = ($variant->quantity_restriction && $variant->min_sale_qty > 0)
-                ? $variant->min_sale_qty
+            $limits = clone $variant;
+            ProductHelper::applyQuantityRestriction($limits);
+
+            $quantity = ($limits->quantity_restriction && $limits->min_sale_qty > 0)
+                ? $limits->min_sale_qty
                 : 1;
 
             $variant->availability = ProductHelper::checkStockStatus($variant, (int) $quantity) ? 1 : 0;
@@ -720,7 +723,7 @@ class Variable implements ProductApiHandlerInterface
 
         if ($variant->quantity_restriction && $variant->min_sale_qty > 0) {
             $quantity = ($variant->min_sale_qty > $quantity) ? $variant->min_sale_qty : $quantity;
-            $quantity = ($quantity > $variant->max_sale_qty) ? $variant->max_sale_qty : $quantity;
+            $quantity = ($variant->max_sale_qty > 0 && $quantity > $variant->max_sale_qty) ? $variant->max_sale_qty : $quantity;
             if ($quantity == 0 || !$quantity) {
                 $quantity = $actualQuantity;
             }

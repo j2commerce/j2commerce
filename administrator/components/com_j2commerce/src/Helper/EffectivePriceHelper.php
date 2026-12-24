@@ -73,9 +73,11 @@ final class EffectivePriceHelper
             $db->quoteName('ep_variant.j2commerce_variant_id') . ' = COALESCE(' . $db->quoteName('ep_default.variant_id') . ', ' . $db->quoteName('v.j2commerce_variant_id') . ')'
         );
 
-        // Display quantity: the variant's own minimum sale quantity when it restricts one.
+        // Display quantity: the minimum sale quantity in force, the store's or its own, when the variant restricts one.
         $qty = 'CASE WHEN ' . $db->quoteName('ep_variant.quantity_restriction') . ' = 1'
-            . ' AND COALESCE(' . $db->quoteName('ep_variant.use_store_config_min_sale_qty') . ', 0) = 0'
+            . ' AND ' . $db->quoteName('ep_variant.use_store_config_min_sale_qty') . ' > 0'
+            . ' THEN ' . max(1, ConfigHelper::getMinSaleQuantity())
+            . ' WHEN ' . $db->quoteName('ep_variant.quantity_restriction') . ' = 1'
             . ' AND ' . $db->quoteName('ep_variant.min_sale_qty') . ' > 0'
             . ' THEN FLOOR(' . $db->quoteName('ep_variant.min_sale_qty') . ') ELSE 1 END';
 
