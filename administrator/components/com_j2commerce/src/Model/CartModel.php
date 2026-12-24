@@ -598,27 +598,28 @@ class CartModel extends BaseDatabaseModel
                 continue;
             }
 
+            // Below 1 removes the line, as the remove button does, so quantity limits do not apply
+            if ($quantity < 1) {
+                $this->removeItemById($cartitemId, $cartitem);
+                continue;
+            }
+
             // Validate quantity
             if (!$this->validate($cartitem, $quantity)) {
                 $json['error'] = $this->getError();
                 continue;
             }
 
-            if (empty($quantity) || $quantity < 1) {
-                // Remove item
-                $this->removeItemById($cartitemId, $cartitem);
-            } else {
-                // Update quantity
-                $updateQuery = $db->getQuery(true)
-                    ->update($db->quoteName('#__j2commerce_cartitems'))
-                    ->set($db->quoteName('product_qty') . ' = :qty')
-                    ->where($db->quoteName('j2commerce_cartitem_id') . ' = :itemId')
-                    ->bind(':qty', $quantity)
-                    ->bind(':itemId', $cartitemId, ParameterType::INTEGER);
+            // Update quantity
+            $updateQuery = $db->getQuery(true)
+                ->update($db->quoteName('#__j2commerce_cartitems'))
+                ->set($db->quoteName('product_qty') . ' = :qty')
+                ->where($db->quoteName('j2commerce_cartitem_id') . ' = :itemId')
+                ->bind(':qty', $quantity)
+                ->bind(':itemId', $cartitemId, ParameterType::INTEGER);
 
-                $db->setQuery($updateQuery);
-                $db->execute();
-            }
+            $db->setQuery($updateQuery);
+            $db->execute();
         }
 
         CartHelper::flushCartCounts();
