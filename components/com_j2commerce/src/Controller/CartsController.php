@@ -22,6 +22,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\CartReminderHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ConfigHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\ProductHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\UploadHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\UtilitiesHelper;
 use J2Commerce\Component\J2commerce\Administrator\Model\CartModel;
@@ -683,6 +684,8 @@ class CartsController extends BaseController
                     'v.quantity_restriction',
                     'v.min_sale_qty',
                     'v.max_sale_qty',
+                    'v.use_store_config_min_sale_qty',
+                    'v.use_store_config_max_sale_qty',
                     'v.manage_stock',
                     'v.price',
                     'COALESCE(pq.quantity, 0) as stock_qty',
@@ -698,6 +701,8 @@ class CartsController extends BaseController
             $hasRestriction = !empty($productInfo->quantity_restriction);
 
             if ($hasRestriction) {
+                ProductHelper::applyQuantityRestriction($productInfo);
+
                 $restrictedMin = (int) ($productInfo->min_sale_qty ?? 0);
                 $restrictedMax = (int) ($productInfo->max_sale_qty ?? 0);
 

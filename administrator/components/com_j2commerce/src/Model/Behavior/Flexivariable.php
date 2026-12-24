@@ -616,8 +616,11 @@ class Flexivariable implements ProductApiHandlerInterface
         // variable type, so without it a flexivariable product whose variants are all out of
         // stock still offers Add to Cart.
         foreach ($product->variants as $stockVariant) {
-            $minQty = ($stockVariant->quantity_restriction && $stockVariant->min_sale_qty > 0)
-                ? $stockVariant->min_sale_qty
+            $limits = clone $stockVariant;
+            ProductHelper::applyQuantityRestriction($limits);
+
+            $minQty = ($limits->quantity_restriction && $limits->min_sale_qty > 0)
+                ? $limits->min_sale_qty
                 : 1;
 
             $stockVariant->availability = ProductHelper::checkStockStatus($stockVariant, (int) $minQty) ? 1 : 0;
@@ -1022,7 +1025,7 @@ class Flexivariable implements ProductApiHandlerInterface
 
         if ($variant->quantity_restriction && $variant->min_sale_qty > 0) {
             $quantity = ($variant->min_sale_qty > $quantity) ? $variant->min_sale_qty : $quantity;
-            $quantity = ($quantity > $variant->max_sale_qty) ? $variant->max_sale_qty : $quantity;
+            $quantity = ($variant->max_sale_qty > 0 && $quantity > $variant->max_sale_qty) ? $variant->max_sale_qty : $quantity;
             if ($quantity == 0 || !$quantity) {
                 $quantity = $actualQuantity;
             }

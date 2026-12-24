@@ -3071,22 +3071,7 @@ class ProductHelper
      */
     public static function applyQuantityRestriction(object &$variant): void
     {
-        $config          = J2CommerceHelper::config();
-        $storeMinSaleQty = (float) $config->get('store_min_sale_qty', 1);
-        $storeMaxSaleQty = (float) $config->get('store_max_sale_qty', 0);
-        $storeNotifyQty  = (float) $config->get('store_notify_qty', 0);
-
-        if (!empty($variant->use_store_config_min_sale_qty) && $variant->use_store_config_min_sale_qty > 0) {
-            $variant->min_sale_qty = $storeMinSaleQty;
-        }
-
-        if (!empty($variant->use_store_config_max_sale_qty) && $variant->use_store_config_max_sale_qty > 0) {
-            $variant->max_sale_qty = $storeMaxSaleQty;
-        }
-
-        if (!empty($variant->use_store_config_notify_qty) && $variant->use_store_config_notify_qty > 0) {
-            $variant->notify_qty = $storeNotifyQty;
-        }
+        InventoryHelper::applyQuantityRestrictions($variant);
     }
 
     /**
@@ -3107,6 +3092,10 @@ class ProductHelper
         if (empty($variant->quantity_restriction)) {
             return $error;
         }
+
+        // Callers pass the stored row, which keeps its own numbers while the store's apply.
+        $variant = clone $variant;
+        self::applyQuantityRestriction($variant);
 
         $quantityTotal = $cartTotalQty + $addToQty;
         $min           = (float) ($variant->min_sale_qty ?? 0);
@@ -4441,22 +4430,7 @@ class ProductHelper
      */
     public function getQuantityRestriction(object &$variant): void
     {
-        // TODO: Get from J2Commerce store profile when available
-        $storeMinSaleQty = 1.0;
-        $storeMaxSaleQty = 0.0;
-        $storeNotifyQty  = 5.0;
-
-        if (!empty($variant->use_store_config_min_sale_qty) && $variant->use_store_config_min_sale_qty > 0) {
-            $variant->min_sale_qty = $storeMinSaleQty;
-        }
-
-        if (!empty($variant->use_store_config_max_sale_qty) && $variant->use_store_config_max_sale_qty > 0) {
-            $variant->max_sale_qty = $storeMaxSaleQty;
-        }
-
-        if (!empty($variant->use_store_config_notify_qty) && $variant->use_store_config_notify_qty > 0) {
-            $variant->notify_qty = $storeNotifyQty;
-        }
+        self::applyQuantityRestriction($variant);
     }
 
     /**

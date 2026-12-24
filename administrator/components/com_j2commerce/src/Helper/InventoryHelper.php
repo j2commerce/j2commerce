@@ -461,11 +461,10 @@ class InventoryHelper
      */
     public static function applyQuantityRestrictions(object &$variant, ?Registry $storeConfig = null): void
     {
-        // Get store defaults from config or use sensible defaults
-        // TODO: Get from J2Commerce StoreHelper when available
-        $storeMinSaleQty = $storeConfig?->get('store_min_sale_qty', 1.0) ?? 1.0;
-        $storeMaxSaleQty = $storeConfig?->get('store_max_sale_qty', 0.0) ?? 0.0;
-        $storeNotifyQty  = $storeConfig?->get('store_notify_qty', 0.0) ?? 0.0;
+        $storeConfig ??= ConfigHelper::getParams();
+        $storeMinSaleQty = $storeConfig->get('store_min_sale_qty', 1.0);
+        $storeMaxSaleQty = $storeConfig->get('store_max_sale_qty', 0.0);
+        $storeNotifyQty  = $storeConfig->get('store_notify_qty', 0.0);
 
         // Apply min sale quantity from store config
         if (!empty($variant->use_store_config_min_sale_qty) && $variant->use_store_config_min_sale_qty > 0) {
@@ -852,15 +851,16 @@ class InventoryHelper
      */
     public static function getLowStockVariants(?int $limit = null): array
     {
-        $db    = self::getDatabase();
-        $query = $db->getQuery(true)
+        $db        = self::getDatabase();
+        $notifyQty = self::effectiveNotifyQtySql();
+        $query     = $db->getQuery(true)
             ->select($db->quoteName([
                 'v.j2commerce_variant_id',
                 'v.product_id',
                 'v.sku',
-                'v.notify_qty',
                 'pq.quantity',
             ]))
+            ->select($notifyQty . ' AS ' . $db->quoteName('notify_qty'))
             ->from($db->quoteName('#__j2commerce_variants', 'v'))
             ->join(
                 'LEFT',
@@ -869,8 +869,8 @@ class InventoryHelper
             )
             ->where($db->quoteName('v.manage_stock') . ' = 1')
             ->where($db->quoteName('pq.quantity') . ' > 0')
-            ->where($db->quoteName('pq.quantity') . ' <= ' . $db->quoteName('v.notify_qty'))
-            ->where($db->quoteName('v.notify_qty') . ' > 0')
+            ->where($db->quoteName('pq.quantity') . ' <= ' . $notifyQty)
+            ->where($notifyQty . ' > 0')
             ->order($db->quoteName('pq.quantity') . ' ASC');
 
         if ($limit !== null && $limit > 0) {
@@ -930,8 +930,9 @@ class InventoryHelper
      */
     public static function getLowStockCount(): int
     {
-        $db    = self::getDatabase();
-        $query = $db->getQuery(true)
+        $db        = self::getDatabase();
+        $notifyQty = self::effectiveNotifyQtySql();
+        $query     = $db->getQuery(true)
             ->select('COUNT(*)')
             ->from($db->quoteName('#__j2commerce_variants', 'v'))
             ->join(
@@ -941,12 +942,21 @@ class InventoryHelper
             )
             ->where($db->quoteName('v.manage_stock') . ' = 1')
             ->where($db->quoteName('pq.quantity') . ' > 0')
-            ->where($db->quoteName('pq.quantity') . ' <= ' . $db->quoteName('v.notify_qty'))
-            ->where($db->quoteName('v.notify_qty') . ' > 0');
+            ->where($db->quoteName('pq.quantity') . ' <= ' . $notifyQty)
+            ->where($notifyQty . ' > 0');
 
         $db->setQuery($query);
 
         return (int) $db->loadResult();
+    }
+
+    /** SQL for the low stock threshold in force on variant row `v`: the store's, or its own. */
+    private static function effectiveNotifyQtySql(): string
+    {
+        $db = self::getDatabase();
+
+        return 'CASE WHEN ' . $db->quoteName('v.use_store_config_notify_qty') . ' > 0 THEN '
+            . ConfigHelper::getNotifyQuantity() . ' ELSE ' . $db->quoteName('v.notify_qty') . ' END';
     }
 
     /**
@@ -1281,6 +1291,7 @@ class InventoryHelper
                 $db->quoteName('v.manage_stock'),
                 $db->quoteName('v.allow_backorder'),
                 $db->quoteName('v.notify_qty'),
+                $db->quoteName('v.use_store_config_notify_qty'),
             ])
             ->from($db->quoteName('#__j2commerce_orderitems', 'oi'))
             ->join(
@@ -1307,14 +1318,19 @@ class InventoryHelper
      */
     private static function buildVariantObject(object $item): object
     {
-        return (object) [
-            'j2commerce_variant_id' => (int) $item->variant_id,
-            'product_id'            => (int) $item->product_id,
-            'manage_stock'          => (int) ($item->manage_stock ?? 0),
-            'allow_backorder'       => (int) ($item->allow_backorder ?? 0),
-            'notify_qty'            => (float) ($item->notify_qty ?? 0),
-            'sku'                   => $item->orderitem_sku ?? '',
+        $variant = (object) [
+            'j2commerce_variant_id'       => (int) $item->variant_id,
+            'product_id'                  => (int) $item->product_id,
+            'manage_stock'                => (int) ($item->manage_stock ?? 0),
+            'allow_backorder'             => (int) ($item->allow_backorder ?? 0),
+            'notify_qty'                  => (float) ($item->notify_qty ?? 0),
+            'use_store_config_notify_qty' => (int) ($item->use_store_config_notify_qty ?? 0),
+            'sku'                         => $item->orderitem_sku ?? '',
         ];
+
+        self::applyQuantityRestrictions($variant);
+
+        return $variant;
     }
 
     /**
