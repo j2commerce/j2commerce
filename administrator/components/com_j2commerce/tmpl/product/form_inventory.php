@@ -97,7 +97,8 @@ $stockStatus  = $productId > 0 && $savedVariant->load(['product_id' => $productI
                         </div>
                         <div class="col-12">
                             <div class="qty_restriction">
-                                <?php echo LayoutHelper::render('joomla.form.field.checkbox', ['name'  => $formPrefix.'[use_store_config_notify_qty]','id'    => 'use_store_config_notify_qty','value' => $item->variant->use_store_config_notify_qty ?? 0,'class' => 'storeconfig','checked' => (isset($item->variant->use_store_config_notify_qty) && $item->variant->use_store_config_notify_qty) ? 'checked' : ''] + $checkboxDefaults);?>
+                                <input type="hidden" name="<?php echo htmlspecialchars($formPrefix, ENT_QUOTES, 'UTF-8');?>[use_store_config_notify_qty]" value="0">
+                                <?php echo LayoutHelper::render('joomla.form.field.checkbox', ['name'  => $formPrefix.'[use_store_config_notify_qty]','id'    => 'use_store_config_notify_qty','value' => 1,'class' => 'storeconfig','checked' => (isset($item->variant->use_store_config_notify_qty) && $item->variant->use_store_config_notify_qty) ? 'checked' : ''] + $checkboxDefaults);?>
                                 <label for="use_store_config_notify_qty" class="lh-1 position-relative" style="top:-2px;"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_USE_STORE_CONFIGURATION'); ?></label>
                             </div>
                         </div>
@@ -125,7 +126,8 @@ $stockStatus  = $productId > 0 && $savedVariant->load(['product_id' => $productI
                         </div>
                         <div class="col-12">
                             <div class="qty_restriction">
-                                <?php echo LayoutHelper::render('joomla.form.field.checkbox', ['name'  => $formPrefix.'[use_store_config_max_sale_qty]','id'    => 'use_store_config_max_sale_qty','value' => $item->variant->use_store_config_max_sale_qty ?? 0,'class' => 'storeconfig','checked' => (isset($item->variant->use_store_config_max_sale_qty) && $item->variant->use_store_config_max_sale_qty) ? 'checked' : ''] + $checkboxDefaults);?>
+                                <input type="hidden" name="<?php echo htmlspecialchars($formPrefix, ENT_QUOTES, 'UTF-8');?>[use_store_config_max_sale_qty]" value="0">
+                                <?php echo LayoutHelper::render('joomla.form.field.checkbox', ['name'  => $formPrefix.'[use_store_config_max_sale_qty]','id'    => 'use_store_config_max_sale_qty','value' => 1,'class' => 'storeconfig','checked' => (isset($item->variant->use_store_config_max_sale_qty) && $item->variant->use_store_config_max_sale_qty) ? 'checked' : ''] + $checkboxDefaults);?>
                                 <label for="use_store_config_max_sale_qty" class="lh-1 position-relative" style="top:-2px;"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_USE_STORE_CONFIGURATION'); ?></label>
                             </div>
                         </div>
@@ -144,7 +146,8 @@ $stockStatus  = $productId > 0 && $savedVariant->load(['product_id' => $productI
                         </div>
                         <div class="col-12">
                             <div class="qty_restriction">
-                                <?php echo LayoutHelper::render('joomla.form.field.checkbox', ['name'  => $formPrefix.'[use_store_config_min_sale_qty]','id'    => 'use_store_config_min_sale_qty','value' => $item->variant->use_store_config_min_sale_qty ?? 0,'class' => 'storeconfig','checked' => (isset($item->variant->use_store_config_min_sale_qty) && $item->variant->use_store_config_min_sale_qty) ? 'checked' : ''] + $checkboxDefaults);?>
+                                <input type="hidden" name="<?php echo htmlspecialchars($formPrefix, ENT_QUOTES, 'UTF-8');?>[use_store_config_min_sale_qty]" value="0">
+                                <?php echo LayoutHelper::render('joomla.form.field.checkbox', ['name'  => $formPrefix.'[use_store_config_min_sale_qty]','id'    => 'use_store_config_min_sale_qty','value' => 1,'class' => 'storeconfig','checked' => (isset($item->variant->use_store_config_min_sale_qty) && $item->variant->use_store_config_min_sale_qty) ? 'checked' : ''] + $checkboxDefaults);?>
                                 <label for="use_store_config_min_sale_qty" class="lh-1 position-relative" style="top:-2px;"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_USE_STORE_CONFIGURATION'); ?></label>
                             </div>
                         </div>
