@@ -38,6 +38,11 @@ Factory::getApplication()->getDocument()->getWebAssetManager()->useScript('showo
 
 // Stock Status applies only while the product manages stock.
 $stockStatusShowon = json_encode([['field' => $formPrefix . '[manage_stock]', 'values' => ['1'], 'sign' => '=', 'op' => '']]);
+
+// $item->variant->availability is the computed stock result; the form posts this field back, so it needs the saved value.
+$savedVariant = Factory::getApplication()->bootComponent('com_j2commerce')->getMVCFactory()->createTable('Variant', 'Administrator');
+$productId    = (int) ($item->j2commerce_product_id ?? 0);
+$stockStatus  = $productId > 0 && $savedVariant->load(['product_id' => $productId, 'is_master' => 1]) ? (int) ($savedVariant->availability ?? 1) : 1;
 ?>
 <div class="j2commerce-product-inventory">
     <fieldset class="options-form">
@@ -76,7 +81,7 @@ $stockStatusShowon = json_encode([['field' => $formPrefix . '[manage_stock]', 'v
                     <label id="j2commerce-product-stock-status-select-group-lbl" for="j2commerce-product-stock-status-select-group"><?php echo Text::_('COM_J2COMMERCE_PRODUCT_STOCK_STATUS');?></label>
                 </div>
                 <div class="controls">
-                    <?php echo LayoutHelper::render('joomla.form.field.list-fancy-select', ['name'  => $formPrefix.'[availability]','id'    => 'j2commerce-product-stock-status-select-group','value' => $item->variant->availability ?? 1,'options' => [(object) ['value' => 0, 'text' => Text::_('COM_J2COMMERCE_STOCK_OUT_OF_STOCK')],(object) ['value' => 1, 'text' => Text::_('COM_J2COMMERCE_STOCK_IN_STOCK')]]] + $fancySelectDefaults);?>
+                    <?php echo LayoutHelper::render('joomla.form.field.list-fancy-select', ['name'  => $formPrefix.'[availability]','id'    => 'j2commerce-product-stock-status-select-group','value' => $stockStatus,'options' => [(object) ['value' => 0, 'text' => Text::_('COM_J2COMMERCE_STOCK_OUT_OF_STOCK')],(object) ['value' => 1, 'text' => Text::_('COM_J2COMMERCE_STOCK_IN_STOCK')]]] + $fancySelectDefaults);?>
                 </div>
             </div>
 
