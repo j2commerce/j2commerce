@@ -4989,20 +4989,20 @@ class OrderModel extends AdminModel
                             throw new \RuntimeException($template->mailer->ErrorInfo ?: 'The mailer refused the message');
                         }
 
-                        $this->addOrderHistory(
-                            $orderId,
-                            (int) $order->order_state_id,
-                            true,
-                            OrderHistoryHelper::text('COM_J2COMMERCE_CUSTOMER_NOTIFIED', $template->mailer->Subject)
-                        );
                         $result['sent']++;
                         $result['customer_sent']++;
+                        $this->recordOrderEmail(
+                            $orderId,
+                            (int) $order->order_state_id,
+                            OrderHistoryHelper::text('COM_J2COMMERCE_CUSTOMER_NOTIFIED', $template->mailer->Subject),
+                            true
+                        );
                     }
                 } catch (\Throwable $e) {
                     $errorMsg           = OrderHistoryHelper::text('COM_J2COMMERCE_EMAIL_SEND_FAILED', Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
                     $result['errors'][] = $errorMsg;
-                    $this->addOrderHistory($orderId, (int) $order->order_state_id, false, $errorMsg);
                     Log::add('Order email send failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
+                    $this->recordOrderEmail($orderId, (int) $order->order_state_id, $errorMsg);
                 }
             }
         }
@@ -5032,35 +5032,42 @@ class OrderModel extends AdminModel
                             throw new \RuntimeException($template->mailer->ErrorInfo ?: 'The mailer refused the message');
                         }
 
-                        $this->addAdminNote(
-                            $orderId,
-                            (int) $order->order_state_id,
-                            OrderHistoryHelper::text('COM_J2COMMERCE_ADMIN_NOTIFIED', $template->mailer->Subject),
-                            'system_note'
-                        );
                         $result['sent']++;
                         $result['admin_sent']++;
+                        $this->recordOrderEmail(
+                            $orderId,
+                            (int) $order->order_state_id,
+                            OrderHistoryHelper::text('COM_J2COMMERCE_ADMIN_NOTIFIED', $template->mailer->Subject)
+                        );
                     }
                 } catch (\Throwable $e) {
                     $errorMsg           = OrderHistoryHelper::text('COM_J2COMMERCE_EMAIL_SEND_FAILED', Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
                     $result['errors'][] = $errorMsg;
                     Log::add('Admin order email send failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
-
-                    try {
-                        $this->addAdminNote(
-                            $orderId,
-                            (int) $order->order_state_id,
-                            OrderHistoryHelper::text('COM_J2COMMERCE_EMAIL_SEND_FAILED', $template->mailer->Subject),
-                            'system_note'
-                        );
-                    } catch (\Throwable $noteError) {
-                        Log::add('Admin email failure note not saved: ' . $noteError->getMessage(), Log::WARNING, 'com_j2commerce');
-                    }
+                    $this->recordOrderEmail(
+                        $orderId,
+                        (int) $order->order_state_id,
+                        OrderHistoryHelper::text('COM_J2COMMERCE_EMAIL_SEND_FAILED', $template->mailer->Subject)
+                    );
                 }
             }
         }
 
         return $result;
+    }
+
+    /** Internal unless the customer was notified. A row that cannot be saved must not stop the remaining emails. */
+    private function recordOrderEmail(string $orderId, int $statusId, string $comment, bool $customerNotified = false): void
+    {
+        try {
+            if ($customerNotified) {
+                $this->addOrderHistory($orderId, $statusId, true, $comment);
+            } else {
+                $this->addAdminNote($orderId, $statusId, $comment, 'system_note');
+            }
+        } catch (\Throwable $e) {
+            Log::add('Order email history row not saved: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
+        }
     }
 
     /**
