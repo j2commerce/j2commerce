@@ -563,9 +563,7 @@ class CartFlexivariable
      * @param   object      $cartitem  The cart item being validated
      * @param   float       $quantity  The new quantity
      *
-     * @return  bool  True if validation passes
-     *
-     * @throws  \Exception  When validation fails
+     * @return  bool  True if validation passes; false with the reason set on the model
      *
      * @since   6.0.0
      */
@@ -584,7 +582,9 @@ class CartFlexivariable
         $variant      = $variantModel->getItem((int) $cartitem->variant_id);
 
         if (!$variant) {
-            throw new \Exception(Text::_('COM_J2COMMERCE_VARIANT_NOT_FOUND'));
+            $model->setError(Text::_('COM_J2COMMERCE_VARIANT_NOT_FOUND'));
+
+            return false;
         }
 
         // Both the stock check and the sale limits are measured against this
@@ -609,12 +609,14 @@ class CartFlexivariable
         }
 
         // Validate stock availability
-        if (!ProductHelper::checkStockStatus($variant, (int) ($cartTotalQty + $differenceQty))) {
+        if ($differenceQty > 0 && !ProductHelper::checkStockStatus($variant, (int) ($cartTotalQty + $differenceQty))) {
             $errors[] = Text::_('COM_J2COMMERCE_STOCK_OUT_OF_STOCK');
         }
 
         if (\count($errors) > 0) {
-            throw new \Exception(implode("\n", $errors));
+            $model->setError(implode("\n", $errors));
+
+            return false;
         }
 
         return true;

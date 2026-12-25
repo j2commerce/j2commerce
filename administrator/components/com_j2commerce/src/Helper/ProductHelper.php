@@ -3079,7 +3079,7 @@ class ProductHelper
      *
      * @param   object  $variant       The variant object.
      * @param   float   $cartTotalQty  Total quantity already in cart.
-     * @param   float   $addToQty      Quantity being added.
+     * @param   float   $addToQty      Quantity being added, negative when it is lowered.
      *
      * @return  string  Error message or empty string if valid.
      *
@@ -3101,7 +3101,8 @@ class ProductHelper
         $min           = (float) ($variant->min_sale_qty ?? 0);
         $max           = (float) ($variant->max_sale_qty ?? 0);
 
-        if ($max > 0 && $quantityTotal > $max) {
+        // A negative $addToQty lowers the quantity, which the maximum never has a reason to refuse
+        if ($max > 0 && $addToQty >= 0 && $quantityTotal > $max) {
             $error = Text::sprintf('COM_J2COMMERCE_MAX_QUANTITY_FOR_PRODUCT', $max);
         }
 

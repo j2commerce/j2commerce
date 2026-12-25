@@ -420,8 +420,6 @@ class CartVariable
      *
      * Validates quantity restrictions and stock availability when the buyer
      * updates the quantity of a variable product in the cart.
-     *
-     * @throws  \Exception  When validation fails
      */
     public function onValidateCart(CartModel &$model, object $cartitem, float $quantity): bool
     {
@@ -436,7 +434,9 @@ class CartVariable
         $variant      = $variantModel->getItem((int) $cartitem->variant_id);
 
         if (!$variant) {
-            throw new \Exception(Text::_('COM_J2COMMERCE_VARIANT_NOT_FOUND'));
+            $model->setError(Text::_('COM_J2COMMERCE_VARIANT_NOT_FOUND'));
+
+            return false;
         }
 
         // Both the stock check and the sale limits are measured against this
@@ -458,12 +458,14 @@ class CartVariable
             $errors[] = $quantityError;
         }
 
-        if (!ProductHelper::checkStockStatus($variant, (int) ($cartTotalQty + $differenceQty))) {
+        if ($differenceQty > 0 && !ProductHelper::checkStockStatus($variant, (int) ($cartTotalQty + $differenceQty))) {
             $errors[] = Text::_('COM_J2COMMERCE_STOCK_OUT_OF_STOCK');
         }
 
         if (\count($errors) > 0) {
-            throw new \Exception(implode("\n", $errors));
+            $model->setError(implode("\n", $errors));
+
+            return false;
         }
 
         return true;
