@@ -687,6 +687,7 @@ class CartsController extends BaseController
                     'v.use_store_config_min_sale_qty',
                     'v.use_store_config_max_sale_qty',
                     'v.manage_stock',
+                    'v.allow_backorder',
                     'v.price',
                     'COALESCE(pq.quantity, 0) as stock_qty',
                 ])
@@ -722,7 +723,7 @@ class CartsController extends BaseController
                 $newQty = 1;
             }
 
-            if ($productInfo && $productInfo->manage_stock) {
+            if ($productInfo && $productInfo->manage_stock && !ProductHelper::backordersAllowed($productInfo)) {
                 $stockQty = (int) $productInfo->stock_qty;
 
                 if ($newQty > $stockQty) {
@@ -731,6 +732,13 @@ class CartsController extends BaseController
                     $json['original_qty'] = $originalQty;
                     $this->sendJsonResponse($json);
                 }
+            }
+
+            if (!$model->validate($cartitem, (float) $newQty)) {
+                $json['success']      = false;
+                $json['message']      = $model->getError() ?: Text::_('COM_J2COMMERCE_ERROR_UPDATING_CART');
+                $json['original_qty'] = $originalQty;
+                $this->sendJsonResponse($json);
             }
 
             // Update the cart item quantity
