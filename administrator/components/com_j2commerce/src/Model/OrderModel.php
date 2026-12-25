@@ -4991,7 +4991,6 @@ class OrderModel extends AdminModel
                             true,
                             OrderHistoryHelper::text('COM_J2COMMERCE_CUSTOMER_NOTIFIED', $template->mailer->Subject)
                         );
-                        $emailHelper->logEmailSend($orderId, 'customer', $template->mailer->Subject, array_keys($recipients), true);
                         $result['sent']++;
                         $result['customer_sent']++;
                     }
@@ -4999,7 +4998,6 @@ class OrderModel extends AdminModel
                     $errorMsg           = OrderHistoryHelper::text('COM_J2COMMERCE_EMAIL_SEND_FAILED', Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
                     $result['errors'][] = $errorMsg;
                     $this->addOrderHistory($orderId, (int) $order->order_state_id, false, $errorMsg);
-                    $emailHelper->logEmailSend($orderId, 'customer', $template->mailer->Subject ?? '', [], false, $e->getMessage());
                     Log::add('Order email send failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
                 }
             }
@@ -5032,15 +5030,24 @@ class OrderModel extends AdminModel
                             false,
                             OrderHistoryHelper::text('COM_J2COMMERCE_ADMIN_NOTIFIED', $template->mailer->Subject)
                         );
-                        $emailHelper->logEmailSend($orderId, 'admin', $template->mailer->Subject, array_keys($recipients), true);
                         $result['sent']++;
                         $result['admin_sent']++;
                     }
                 } catch (\Throwable $e) {
                     $errorMsg           = OrderHistoryHelper::text('COM_J2COMMERCE_EMAIL_SEND_FAILED', Text::_('JERROR_AN_ERROR_HAS_OCCURRED'));
                     $result['errors'][] = $errorMsg;
-                    $emailHelper->logEmailSend($orderId, 'admin', $template->mailer->Subject ?? '', [], false, $e->getMessage());
                     Log::add('Admin order email send failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
+
+                    try {
+                        $this->addAdminNote(
+                            $orderId,
+                            (int) $order->order_state_id,
+                            OrderHistoryHelper::text('COM_J2COMMERCE_EMAIL_SEND_FAILED', $template->mailer->Subject),
+                            'system_note'
+                        );
+                    } catch (\Throwable $noteError) {
+                        Log::add('Admin email failure note not saved: ' . $noteError->getMessage(), Log::WARNING, 'com_j2commerce');
+                    }
                 }
             }
         }

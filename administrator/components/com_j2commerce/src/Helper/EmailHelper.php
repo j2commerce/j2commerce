@@ -2611,33 +2611,6 @@ class EmailHelper
         return $mailer->Send();
     }
 
-    /** Log an email send attempt to the j2commerce_email_log table. */
-    public function logEmailSend(
-        int|string $orderId,
-        string $receiverType,
-        string $subject,
-        array $recipients,
-        bool $success,
-        string $errorMessage = ''
-    ): void {
-        try {
-            $db                 = Factory::getContainer()->get(DatabaseInterface::class);
-            $log                = new \stdClass();
-            $log->order_id      = $orderId;
-            $log->receiver_type = $receiverType;
-            $log->subject       = mb_substr($subject, 0, 255);
-            $log->recipients    = implode(', ', $recipients);
-            $log->success       = $success ? 1 : 0;
-            $log->error_message = $errorMessage;
-            $log->sent_on       = Factory::getDate()->toSql();
-            $log->sent_by       = Factory::getApplication()->getIdentity()?->id ?? 0;
-
-            $db->insertObject('#__j2commerce_email_log', $log);
-        } catch (\Throwable $e) {
-            // Logging failure should never break the email flow
-        }
-    }
-
     /**
      * Process inline images in template text
      *
