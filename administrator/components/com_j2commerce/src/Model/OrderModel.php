@@ -4984,7 +4984,11 @@ class OrderModel extends AdminModel
 
                     $recipients = $template->mailer->getAllRecipientAddresses();
 
-                    if (!empty($recipients) && $template->mailer->Send()) {
+                    if (!empty($recipients)) {
+                        if ($template->mailer->Send() !== true) {
+                            throw new \RuntimeException($template->mailer->ErrorInfo ?: 'The mailer refused the message');
+                        }
+
                         $this->addOrderHistory(
                             $orderId,
                             (int) $order->order_state_id,
@@ -5023,12 +5027,16 @@ class OrderModel extends AdminModel
 
                     $recipients = $template->mailer->getAllRecipientAddresses();
 
-                    if (!empty($recipients) && $template->mailer->Send()) {
-                        $this->addOrderHistory(
+                    if (!empty($recipients)) {
+                        if ($template->mailer->Send() !== true) {
+                            throw new \RuntimeException($template->mailer->ErrorInfo ?: 'The mailer refused the message');
+                        }
+
+                        $this->addAdminNote(
                             $orderId,
                             (int) $order->order_state_id,
-                            false,
-                            OrderHistoryHelper::text('COM_J2COMMERCE_ADMIN_NOTIFIED', $template->mailer->Subject)
+                            OrderHistoryHelper::text('COM_J2COMMERCE_ADMIN_NOTIFIED', $template->mailer->Subject),
+                            'system_note'
                         );
                         $result['sent']++;
                         $result['admin_sent']++;
