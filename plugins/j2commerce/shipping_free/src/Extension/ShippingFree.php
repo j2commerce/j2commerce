@@ -108,6 +108,11 @@ final class ShippingFree extends CMSPlugin implements SubscriberInterface
         // Determine subtotal for threshold checks
         $subtotal = $this->getEffectiveSubtotal($order);
 
+        // Null means nothing in the cart ships, whatever the minimum is set to.
+        if ($subtotal === null) {
+            return;
+        }
+
         // Check min/max subtotal limits
         if (!$this->checkSubtotalLimits($subtotal)) {
             return;
@@ -392,6 +397,7 @@ final class ShippingFree extends CMSPlugin implements SubscriberInterface
 
         $countryId = (int) ($address['country_id'] ?? 0);
         $zoneId    = (int) ($address['zone_id'] ?? 0);
+        $enabled   = 1;
 
         $query->select($db->quoteName('gz.j2commerce_geozone_id'))
             ->from($db->quoteName('#__j2commerce_geozones', 'gz'))
@@ -400,9 +406,11 @@ final class ShippingFree extends CMSPlugin implements SubscriberInterface
                 . ' ON ' . $db->quoteName('gzr.geozone_id') . ' = ' . $db->quoteName('gz.j2commerce_geozone_id')
             )
             ->where($db->quoteName('gz.j2commerce_geozone_id') . ' = :geozoneId')
+            ->where($db->quoteName('gz.enabled') . ' = :enabled')
             ->where($db->quoteName('gzr.country_id') . ' = :countryId')
             ->where('(' . $db->quoteName('gzr.zone_id') . ' = 0 OR ' . $db->quoteName('gzr.zone_id') . ' = :zoneId)')
             ->bind(':geozoneId', $geozoneId, ParameterType::INTEGER)
+            ->bind(':enabled', $enabled, ParameterType::INTEGER)
             ->bind(':countryId', $countryId, ParameterType::INTEGER)
             ->bind(':zoneId', $zoneId, ParameterType::INTEGER);
 
@@ -435,7 +443,7 @@ final class ShippingFree extends CMSPlugin implements SubscriberInterface
      *
      * If check_shipping_product is enabled, only count products that require shipping.
      */
-    private function getEffectiveSubtotal(object $order): float
+    private function getEffectiveSubtotal(object $order): ?float
     {
         $checkShippingProduct = (int) $this->params->get('check_shipping_product', 0);
 
@@ -451,10 +459,12 @@ final class ShippingFree extends CMSPlugin implements SubscriberInterface
         $products           = $order->getItems();
         $subtotal           = 0.0;
         $hasShippingProduct = false;
+        $shippingKnown      = false;
 
         foreach ($products as $product) {
-            $cartitem   = $product->cartitem ?? $product;
-            $isShipping = $cartitem->shipping ?? false;
+            $cartitem      = $product->cartitem ?? $product;
+            $shippingKnown = $shippingKnown || (\is_object($cartitem) && property_exists($cartitem, 'shipping'));
+            $isShipping    = $cartitem->shipping ?? false;
 
             if ($isShipping) {
                 // product_subtotal is the line total the cart itself computed — it already
@@ -471,9 +481,10 @@ final class ShippingFree extends CMSPlugin implements SubscriberInterface
             }
         }
 
-        // If no shipping products found, free shipping is not applicable
+        // If no shipping products found, free shipping is not applicable. Saved order lines carry
+        // no shipping flag at all; they keep the -1.0 the subtotal limits have always been given.
         if (!$hasShippingProduct) {
-            return -1.0;
+            return $shippingKnown ? null : -1.0;
         }
 
         return $subtotal;
