@@ -52,6 +52,11 @@ class CartModel extends BaseDatabaseModel
     /** Largest line quantity the decimal(12,4) product_qty column holds. */
     public const MAX_LINE_QTY = 99999999;
 
+    /** Quantity displays a cart behavior may return from onGetCartQuantityDisplay(). Detect with \defined(). */
+    public const QUANTITY_EDITABLE = 'editable';
+    public const QUANTITY_FIXED    = 'fixed';
+    public const QUANTITY_HIDDEN   = 'hidden';
+
     private ?int $resolvedCartId = null;
 
     /** Plugin-supplied cart behaviors per product type, including misses (null). */
@@ -549,6 +554,8 @@ class CartModel extends BaseDatabaseModel
                         $this->setError(Text::_('COM_J2COMMERCE_ERROR_OCCURRED'));
                     }
                 }
+
+                $item->quantity_display = $this->getQuantityDisplay($item);
             }
 
             // Trigger plugin event
@@ -731,6 +738,15 @@ class CartModel extends BaseDatabaseModel
             return true;
         }
 
+        if (
+            $this->getQuantityDisplay($cartitem) !== self::QUANTITY_EDITABLE
+            && $quantity !== (float) ($cartitem->product_qty ?? 0)
+        ) {
+            $this->setError(Text::_('COM_J2COMMERCE_CART_QUANTITY_FIXED'));
+
+            return false;
+        }
+
         $behavior = $this->getBehavior($cartitem->product_type ?: 'simple');
 
         if ($behavior && method_exists($behavior, 'onValidateCart')) {
@@ -746,6 +762,30 @@ class CartModel extends BaseDatabaseModel
         }
 
         return true;
+    }
+
+    /**
+     * A line's quantity display (QUANTITY_*), chosen by its type's cart behavior; $item may be the bare cartitems row.
+     * Fixed and hidden refuse edits of the line. Adding the item again still merges into it unless the type signs its
+     * lines through BuildCartItemSignature.
+     */
+    public function getQuantityDisplay(object $item): string
+    {
+        $behavior = $this->getBehavior(($item->product_type ?? '') ?: 'simple');
+
+        if (!$behavior || !method_exists($behavior, 'onGetCartQuantityDisplay')) {
+            return self::QUANTITY_EDITABLE;
+        }
+
+        try {
+            $display = $behavior->onGetCartQuantityDisplay($this, $item);
+        } catch (\Throwable $e) {
+            Log::add($behavior::class . '::onGetCartQuantityDisplay: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
+
+            return self::QUANTITY_EDITABLE;
+        }
+
+        return \in_array($display, [self::QUANTITY_FIXED, self::QUANTITY_HIDDEN], true) ? $display : self::QUANTITY_EDITABLE;
     }
 
     /**
@@ -1240,7 +1280,8 @@ class CartModel extends BaseDatabaseModel
                     \is_object($result)
                     && (method_exists($result, 'onBeforeAddCartItem')
                         || method_exists($result, 'onGetCartItems')
-                        || method_exists($result, 'onValidateCart'))
+                        || method_exists($result, 'onValidateCart')
+                        || method_exists($result, 'onGetCartQuantityDisplay'))
                 ) {
                     $this->pluginBehaviors[$productType] = $result;
                     break;

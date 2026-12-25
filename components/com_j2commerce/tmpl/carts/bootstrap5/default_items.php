@@ -28,6 +28,7 @@ $showPriceField = $this->params->get('show_price_field', 1);
 $showSku = $this->params->get('show_sku', 1);
 $checkoutPriceDisplay = $this->params->get('checkout_price_display_options', 0);
 $showCartItemLink = (int) $this->params->get('show_cart_item_link', 0);
+$showQtyColumn = $showQtyField && array_filter($this->items, static fn ($item) => ($item->quantity_display ?? 'editable') !== 'hidden');
 
 ?>
 <div class="table-responsive">
@@ -35,7 +36,7 @@ $showCartItemLink = (int) $this->params->get('show_cart_item_link', 0);
         <thead>
             <tr>
                 <th scope="col"><?php echo Text::_('COM_J2COMMERCE_CART_LINE_ITEM'); ?></th>
-                <?php if ($showQtyField): ?>
+                <?php if ($showQtyColumn): ?>
                     <th scope="col" class="text-start" style="width: 160px;"><?php echo Text::_('COM_J2COMMERCE_CART_LINE_ITEM_QUANTITY'); ?></th>
                 <?php endif; ?>
                 <?php if (isset($this->taxes) && \count($this->taxes) && $showItemTax): ?>
@@ -128,7 +129,7 @@ $showCartItemLink = (int) $this->params->get('show_cart_item_link', 0);
 
 
 
-                                    <?php if (!$showQtyField): ?>
+                                    <?php if (!$showQtyColumn): ?>
                                         <?php
                                         $cartitemId = $item->cartitem_id ?? $item->j2commerce_cartitem_id ?? 0;
                                         $currentQty = (int) ($item->orderitem_quantity ?? $item->product_qty ?? 1);
@@ -140,7 +141,7 @@ $showCartItemLink = (int) $this->params->get('show_cart_item_link', 0);
                         </div>
                     </td>
 
-                    <?php if($showQtyField): ?>
+                    <?php if ($showQtyColumn): ?>
                         <?php
                         $cartitemId = $item->cartitem_id ?? $item->j2commerce_cartitem_id ?? 0;
                         $currentQty = (int) ($item->orderitem_quantity ?? $item->product_qty ?? 1);
@@ -149,7 +150,13 @@ $showCartItemLink = (int) $this->params->get('show_cart_item_link', 0);
                         if ($minQty < 1) {
                             $minQty = 1;
                         }
+                        $qtyDisplay = $item->quantity_display ?? 'editable';
                         ?>
+                        <?php if ($qtyDisplay === 'fixed'): ?>
+                        <td class="j2commerce-qty-fixed text-start align-middle py-3"><?php echo (float) ($item->orderitem_quantity ?? $item->product_qty ?? 1); ?></td>
+                        <?php elseif ($qtyDisplay === 'hidden'): ?>
+                        <td class="position-relative align-middle py-3"><span class="visually-hidden"><?php echo Text::_('COM_J2COMMERCE_CART_QUANTITY_NOT_APPLICABLE'); ?></span></td>
+                        <?php else: ?>
                         <td class="text-center align-middle py-3">
                             <div class="j2commerce-qty-controls d-flex align-items-center justify-content-start" data-cartitem-id="<?php echo $cartitemId; ?>" data-min-qty="<?php echo $minQty; ?>" data-max-qty="<?php echo $maxQty; ?>">
                                 <div class="input-group border w-auto">
@@ -163,12 +170,12 @@ $showCartItemLink = (int) $this->params->get('show_cart_item_link', 0);
                                 </div>
                             </div>
                         </td>
+                        <?php endif; ?>
                     <?php else: ?>
                         <?php
                         $cartitemId = $item->cartitem_id ?? $item->j2commerce_cartitem_id ?? 0;
                         $currentQty = (int) ($item->orderitem_quantity ?? $item->product_qty ?? 1);
                         ?>
-                        <input type="hidden" name="qty[<?php echo $cartitemId; ?>]" value="<?php echo $currentQty; ?>" />
                     <?php endif; ?>
 
                     <?php if (isset($this->taxes) && \count($this->taxes) && $showItemTax): ?>
