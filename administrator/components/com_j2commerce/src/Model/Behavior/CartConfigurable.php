@@ -425,7 +425,7 @@ class CartConfigurable
             $errors[] = $quantityError;
         }
 
-        if (!ProductHelper::checkStockStatus($variant, (int) ($cartTotalQty + $differenceQty))) {
+        if ($differenceQty > 0 && !ProductHelper::checkStockStatus($variant, (int) ($cartTotalQty + $differenceQty))) {
             $errors[] = Text::_('COM_J2COMMERCE_STOCK_OUT_OF_STOCK');
         }
 

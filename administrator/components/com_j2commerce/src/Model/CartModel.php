@@ -582,7 +582,7 @@ class CartModel extends BaseDatabaseModel
 
         foreach ($post['quantities'] as $cartitemId => $quantity) {
             $cartitemId = (int) $cartitemId;
-            $quantity   = (float) $quantity;
+            $quantity   = min(self::MAX_LINE_QTY, floor((float) $quantity));
 
             // Load cart item
             $query = $db->getQuery(true)
@@ -736,7 +736,7 @@ class CartModel extends BaseDatabaseModel
         if ($behavior && method_exists($behavior, 'onValidateCart')) {
             try {
                 return $behavior->onValidateCart($this, $cartitem, $quantity);
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 Log::add($e->getMessage(), Log::ERROR, 'com_j2commerce');
 
                 $this->setError(Text::_('COM_J2COMMERCE_ERROR_OCCURRED'));

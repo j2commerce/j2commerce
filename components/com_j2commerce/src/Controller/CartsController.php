@@ -20,6 +20,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\CartHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CartOrder;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CartReminderHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ConfigHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\InventoryHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ProductHelper;
@@ -687,7 +688,7 @@ class CartsController extends BaseController
                     'v.use_store_config_min_sale_qty',
                     'v.use_store_config_max_sale_qty',
                     'v.manage_stock',
-                    'v.allow_backorder',
+                    'v.availability',
                     'v.price',
                     'COALESCE(pq.quantity, 0) as stock_qty',
                 ])
@@ -700,6 +701,7 @@ class CartsController extends BaseController
             $productInfo = $db->loadObject();
 
             $hasRestriction = !empty($productInfo->quantity_restriction);
+            $otherQty       = max(0, ProductHelper::getShopperCartQuantity($variantId, $currentCartId) - $originalQty);
 
             if ($hasRestriction) {
                 ProductHelper::applyQuantityRestriction($productInfo);
@@ -707,13 +709,17 @@ class CartsController extends BaseController
                 $restrictedMin = (int) ($productInfo->min_sale_qty ?? 0);
                 $restrictedMax = (int) ($productInfo->max_sale_qty ?? 0);
 
-                if ($restrictedMin > 1 && $newQty < $restrictedMin) {
-                    $newQty          = $restrictedMin;
+                // The limits cover the whole cart, so this line only has to supply what the others do not
+                $lineMin = $restrictedMin - $otherQty;
+                $lineMax = max(1, $originalQty, $restrictedMax - $otherQty);
+
+                if ($restrictedMin > 1 && $newQty < $lineMin) {
+                    $newQty          = $lineMin;
                     $json['message'] = Text::sprintf('COM_J2COMMERCE_MINIMUM_QUANTITY_REQUIRED', $restrictedMin);
                 }
 
-                if ($restrictedMax > 0 && $newQty > $restrictedMax) {
-                    $newQty          = $restrictedMax;
+                if ($restrictedMax > 0 && $newQty > $lineMax) {
+                    $newQty          = $lineMax;
                     $json['message'] = Text::sprintf('COM_J2COMMERCE_MAXIMUM_QUANTITY_ALLOWED', $restrictedMax);
                 }
             }
@@ -723,20 +729,25 @@ class CartsController extends BaseController
                 $newQty = 1;
             }
 
-            if ($productInfo && $productInfo->manage_stock && !ProductHelper::backordersAllowed($productInfo)) {
-                $stockQty = (int) $productInfo->stock_qty;
-
-                if ($newQty > $stockQty) {
-                    $json['success']      = false;
-                    $json['message']      = Text::sprintf('COM_J2COMMERCE_NOT_ENOUGH_STOCK', $stockQty);
-                    $json['original_qty'] = $originalQty;
-                    $this->sendJsonResponse($json);
-                }
-            }
-
+            // Each product type checks its own stock, which may be held on its parts
             if (!$model->validate($cartitem, (float) $newQty)) {
+                $message   = $model->getError() ?: Text::_('COM_J2COMMERCE_ERROR_UPDATING_CART');
+                $available = (int) ($productInfo->stock_qty ?? 0) - $otherQty;
+
+                // Give what this line can hold when the product's own stock is the reason
+                if (
+                    $message === Text::_('COM_J2COMMERCE_STOCK_OUT_OF_STOCK')
+                    && $productInfo
+                    && $productInfo->manage_stock
+                    && !InventoryHelper::isMarkedOutOfStock($productInfo)
+                    && $available > 0
+                    && $newQty > $available
+                ) {
+                    $message = Text::sprintf('COM_J2COMMERCE_NOT_ENOUGH_STOCK', $available);
+                }
+
                 $json['success']      = false;
-                $json['message']      = $model->getError() ?: Text::_('COM_J2COMMERCE_ERROR_UPDATING_CART');
+                $json['message']      = $message;
                 $json['original_qty'] = $originalQty;
                 $this->sendJsonResponse($json);
             }
@@ -791,7 +802,7 @@ class CartsController extends BaseController
                 $json['message']      = Text::_('COM_J2COMMERCE_ERROR_UPDATING_CART');
                 $json['original_qty'] = $originalQty;
             }
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::add('carts.updateQuantityAjax failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
 
             $json['success']      = false;
