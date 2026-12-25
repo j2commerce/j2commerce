@@ -447,14 +447,51 @@ html[data-bs-theme="dark"] {
             --dropdown-link-active-bg: rgba(255, 255, 255, .15);
             --dropdown-link-hover-color: #fff;
         }
+        .dropdown-menu {
+            --dropdown-bg: #0a1468;
+            --dropdown-border-color: rgba(255, 255, 255, .15);
+        }
         @media only screen and (min-width: 992px) {
             --nav-link-font-size: .9rem;
             font-size: var(--nav-link-font-size);
         }
 
     }
-    .bg-primary {
-        background-color: #1f3047 !important;
+    .j2commerce-navbar {
+        background-color: #000957;
+        background-image:
+            radial-gradient(60rem 34rem at 10% -10%, rgba(87, 123, 193, .45), transparent 62%),
+            radial-gradient(52rem 30rem at 94% 6%, rgba(52, 76, 183, .6), transparent 60%),
+            radial-gradient(70rem 24rem at 50% 110%, rgba(52, 76, 183, .4), transparent 65%),
+            linear-gradient(150deg, #0a1468, #000957 55%);
+
+        &::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            background-image: radial-gradient(rgba(255, 255, 255, .16) 1px, transparent 1.5px);
+            background-size: 1.5rem 1.5rem;
+            -webkit-mask-image: linear-gradient(to bottom, #000, transparent 75%);
+            mask-image: linear-gradient(to bottom, #000, transparent 75%);
+        }
+        > .container-fluid {
+            position: relative;
+        }
+        :is(a, button):focus-visible {
+            outline: 3px solid #fff;
+            outline-offset: 2px;
+            box-shadow: none;
+        }
+    }
+    .j2commerce-navbar-logo {
+        display: block;
+        width: auto;
+        height: 2.25rem;
+
+        @media only screen and (min-width: 1200px) {
+            height: 2.75rem;
+        }
     }
 }
 
