@@ -11,6 +11,7 @@ defined('_JEXEC') or die;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use Joomla\CMS\Factory;
+use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
 use Joomla\CMS\Layout\LayoutHelper;
 use Joomla\CMS\Router\Route;
@@ -59,10 +60,13 @@ if ($showWelcome) {
     <?php if ($showWelcome) : ?>
         <?php echo LayoutHelper::render('widget.greeting', $greetingData, JPATH_ADMINISTRATOR . '/components/com_j2commerce/layouts'); ?>
     <?php endif; ?>
-    <nav class="navbar navbar-expand-lg bg-primary border-bottom mb-3" role="navigation" data-bs-theme="dark">
+    <nav class="navbar navbar-expand-lg j2commerce-navbar mb-3" role="navigation" data-bs-theme="dark">
         <div class="container-fluid">
             <a class="navbar-brand" id="j2c-nav-brand" href="<?php echo Route::_('index.php?option=com_j2commerce'); ?>">
-                <span class="icon-cart me-1" aria-hidden="true"></span> <span class="d-lg-none d-xl-inline"><?php echo Text::_('COM_J2COMMERCE'); ?></span><span class="visually-hidden"> - <?php echo Text::_('COM_J2COMMERCE_DASHBOARD'); ?></span>
+                <picture>
+                    <source media="(min-width: 1200px)" srcset="<?php echo HTMLHelper::_('image', 'com_j2commerce/j2commerce-logo-dark.svg', '', null, true, 1); ?>" width="196" height="40">
+                    <?php echo HTMLHelper::_('image', 'com_j2commerce/j2commerce-icon.svg', Text::_('COM_J2COMMERCE') . ' - ' . Text::_('COM_J2COMMERCE_DASHBOARD'), ['class' => 'j2commerce-navbar-logo', 'width' => 40, 'height' => 40], true); ?>
+                </picture>
             </a>
 
             <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#j2commerceNavbar">
