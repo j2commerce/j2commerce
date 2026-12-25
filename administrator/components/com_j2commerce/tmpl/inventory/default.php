@@ -12,6 +12,7 @@ defined('_JEXEC') or die;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ProductTypeHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
+use Joomla\CMS\Button\ActionButton;
 use Joomla\CMS\Factory;
 use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
@@ -57,6 +58,13 @@ $stockStatusShowon = static fn (string $field): string => htmlspecialchars(
     ENT_QUOTES,
     'UTF-8'
 );
+
+// Article state, reported only — publishing stays with com_content.
+$articleStateButton = (new ActionButton(['disabled' => true]))
+    ->addState(1, '', 'publish', Text::_('JPUBLISHED'))
+    ->addState(0, '', 'unpublish', Text::_('JUNPUBLISHED'))
+    ->addState(2, '', 'archive', Text::_('JARCHIVED'))
+    ->addState(-2, '', 'trash', Text::_('JTRASHED'));
 
 ?>
 
@@ -130,21 +138,13 @@ $stockStatusShowon = static fn (string $field): string => htmlspecialchars(
                                 }
                                 $isVariantProduct = $item->has_options == 1
                                     && ProductTypeHelper::has($item->product_type ?? '', ProductTypeHelper::VARIANT_MATRIX);
-
-                                // Article state, reported only — publishing stays with com_content.
-                                $articleState = match ((int) ($item->article_state ?? 0)) {
-                                    1       => ['class' => 'text-bg-success', 'text' => 'JPUBLISHED'],
-                                    2       => ['class' => 'text-bg-info', 'text' => 'JARCHIVED'],
-                                    -2      => ['class' => 'text-bg-dark', 'text' => 'JTRASHED'],
-                                    default => ['class' => 'text-bg-danger', 'text' => 'JUNPUBLISHED'],
-                                };
                             ?>
                             <tr class="row<?php echo $i % 2; ?> inventory-row align-items-center" id="inventory-row-<?php echo $item->j2commerce_product_id; ?>">
                                 <td class="text-center">
                                     <?php echo HTMLHelper::_('grid.id', $i, $item->j2commerce_product_id, false, 'cid', 'cb', $item->product_name); ?>
                                 </td>
                                 <td class="text-center">
-                                    <span class="<?php echo J2htmlHelper::badgeClass('badge ' . $articleState['class']); ?>"><?php echo Text::_($articleState['text']); ?></span>
+                                    <?php echo $articleStateButton->render((int) $item->article_state, $i, ['id' => 'state-' . (int) $item->j2commerce_product_id]); ?>
                                 </td>
                                 <td class="d-none d-lg-table-cell">
                                     <?php echo $this->escape($item->j2commerce_product_id); ?>
