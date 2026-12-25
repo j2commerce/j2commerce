@@ -4965,7 +4965,8 @@ class OrderModel extends AdminModel
 
         // Send customer emails
         if ($notifyCustomer) {
-            $customerEmails = $emailHelper->getOrderEmails($order, 'customer');
+            $customerEmails   = $emailHelper->getOrderEmails($order, 'customer');
+            $result['errors'] = $this->recordRejectedRecipients($orderId, (int) $order->order_state_id, $customerEmails);
 
             foreach ($customerEmails as $template) {
                 if (!isset($template->mailer) || !$template->mailer instanceof Mail) {
@@ -5009,7 +5010,11 @@ class OrderModel extends AdminModel
 
         // Send admin emails
         if ($notifyAdmin) {
-            $adminEmails = $emailHelper->getOrderEmails($order, 'admin');
+            $adminEmails      = $emailHelper->getOrderEmails($order, 'admin');
+            $result['errors'] = array_merge(
+                $result['errors'],
+                $this->recordRejectedRecipients($orderId, (int) $order->order_state_id, $adminEmails)
+            );
 
             foreach ($adminEmails as $template) {
                 if (!isset($template->mailer) || !$template->mailer instanceof Mail) {
@@ -5054,6 +5059,28 @@ class OrderModel extends AdminModel
         }
 
         return $result;
+    }
+
+    /**
+     * Note the addresses the mailer did not accept. The note names them; the returned error does not.
+     *
+     * @return  string[]
+     */
+    private function recordRejectedRecipients(string $orderId, int $statusId, array $templates): array
+    {
+        $rejected = array_unique(array_merge(...array_column($templates, 'rejected_recipients')));
+
+        if ($rejected === []) {
+            return [];
+        }
+
+        $this->recordOrderEmail(
+            $orderId,
+            $statusId,
+            OrderHistoryHelper::text('COM_J2COMMERCE_EMAIL_SEND_FAILED', implode(', ', $rejected))
+        );
+
+        return [OrderHistoryHelper::text('COM_J2COMMERCE_EMAIL_SEND_FAILED', Text::_('JERROR_AN_ERROR_HAS_OCCURRED'))];
     }
 
     /** Internal unless the customer was notified. A row that cannot be saved must not stop the remaining emails. */

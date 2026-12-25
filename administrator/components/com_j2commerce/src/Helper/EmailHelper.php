@@ -292,12 +292,12 @@ class EmailHelper
 
                 if ($template->mailer !== false && $addresses !== []) {
                     if ($receiverType === 'customer' && \in_array($template->receiver_type, ['customer', '*'], true)) {
-                        $template->mailer->addRecipient($addresses);
+                        $template->rejected_recipients = $this->addAddresses($template->mailer, $addresses);
                     } elseif ($receiverType === 'admin' && \in_array($template->receiver_type, ['admin', '*'], true)) {
-                        $template->mailer->addRecipient($addresses);
+                        $template->rejected_recipients = $this->addAddresses($template->mailer, $addresses);
 
                         if (isset($order->user_email) && !empty($order->user_email)) {
-                            $template->mailer->addReplyTo($order->user_email);
+                            $this->addAddresses($template->mailer, [$order->user_email], 'addReplyTo');
                         }
                     }
                 }
@@ -307,6 +307,29 @@ class EmailHelper
         }
 
         return $result;
+    }
+
+    /**
+     * Add each address on its own, so one the mailer does not accept never drops the others.
+     *
+     * @param   list<string>  $addresses
+     *
+     * @return  list<string>  The addresses the mailer did not accept
+     */
+    private function addAddresses(Mail $mailer, array $addresses, string $method = 'addRecipient'): array
+    {
+        $rejected = [];
+
+        foreach ($addresses as $address) {
+            try {
+                $mailer->$method($address);
+            } catch (\Throwable $e) {
+                $rejected[] = $address;
+                Log::add('Order email address skipped: ' . $e->getMessage(), Log::WARNING, 'com_j2commerce');
+            }
+        }
+
+        return $rejected;
     }
 
     /**
@@ -325,7 +348,7 @@ class EmailHelper
         if ($receiverType === 'admin') {
             $addresses = array_values(array_unique(array_filter(array_map(
                 'trim',
-                explode(',', (string) ComponentHelper::getParams('com_j2commerce')->get('admin_email', ''))
+                preg_split('/[,;]/', (string) ComponentHelper::getParams('com_j2commerce')->get('admin_email', ''))
             ))));
 
             return $addresses === [] ? [] : $this->groupAddressesByAdminLanguage($addresses);
