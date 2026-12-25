@@ -528,9 +528,7 @@ class J2CommerceSchemaHelper
             return 'https://schema.org/OutOfStock';
         }
 
-        $quantity = ((int) ($variant->quantity_restriction ?? 0) === 1 && (float) ($variant->min_sale_qty ?? 0) > 0)
-            ? (int) $variant->min_sale_qty
-            : 1;
+        $quantity = $this->minimumQuantity($variant);
 
         if (!ProductHelper::managingStock($variant) || ProductHelper::validateStock($variant, $quantity)) {
             return 'https://schema.org/InStock';
@@ -542,6 +540,20 @@ class J2CommerceSchemaHelper
         return ProductHelper::backordersAllowed($variant)
             ? 'https://schema.org/BackOrder'
             : 'https://schema.org/OutOfStock';
+    }
+
+    /** The smallest quantity a shopper can order, from the store's settings when the variant follows them. */
+    private function minimumQuantity(object $variant): int
+    {
+        if ((int) ($variant->quantity_restriction ?? 0) !== 1) {
+            return 1;
+        }
+
+        // Callers pass the stored row, which keeps its own numbers while the store's apply.
+        $variant = clone $variant;
+        ProductHelper::applyQuantityRestriction($variant);
+
+        return max(1, (int) ($variant->min_sale_qty ?? 0));
     }
 
     /**
@@ -559,9 +571,7 @@ class J2CommerceSchemaHelper
 
         // price is the raw base column; the page renders getPrice()->price (tiered, sale and
         // customer-group pricing) run through the configured tax display adjustment.
-        $quantity = ((int) ($variant->quantity_restriction ?? 0) === 1 && (float) ($variant->min_sale_qty ?? 0) > 0)
-            ? (int) $variant->min_sale_qty
-            : 1;
+        $quantity = $this->minimumQuantity($variant);
 
         $pricing = $productHelper->getPrice($variant, $quantity);
         $price   = $pricing === false ? (float) ($variant->price ?? 0.00) : (float) $pricing->price;
