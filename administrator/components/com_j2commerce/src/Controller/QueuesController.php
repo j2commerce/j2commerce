@@ -240,7 +240,7 @@ class QueuesController extends AdminController
             // Nobody handled it (the responsible plugin is disabled/absent). Release it back to
             // the queue untouched rather than failing it — failing would burn an attempt and
             // eventually mark it 'dead', silently destroying valid queued work.
-            QueueHelper::release($queueId);
+            QueueHelper::release($queueId, QueueHelper::unhandledCooldown((string) $item->created_on));
             $skipped++;
             $details[] = [
                 'id'          => $queueId,

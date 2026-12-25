@@ -96,6 +96,8 @@ final class QueueHelper
             ->where('(' . $db->quoteName('status') . ' = :pending OR ' . $db->quoteName('status') . ' = :failed)')
             ->where('(' . $db->quoteName('next_attempt_at') . ' IS NULL OR ' . $db->quoteName('next_attempt_at') . ' <= :now)')
             ->order($db->quoteName('priority') . ' DESC')
+            // NULL sorts first: within a priority, items with no retry time go ahead, then the longest due.
+            ->order($db->quoteName('next_attempt_at') . ' ASC')
             ->order($db->quoteName('created_on') . ' ASC')
             ->bind(':pending', $pending)
             ->bind(':failed', $failed)
@@ -217,23 +219,24 @@ final class QueueHelper
         )->execute();
     }
 
-    // Short cool-off applied to a released (unhandled) item so it does not get re-claimed on
-    // every single run. Without it, an all-types claim (oldest first) would keep re-picking the
-    // oldest unhandleable backlog forever and starve newer, handleable work of other types.
     private const RELEASE_COOLDOWN_SECONDS = 300;
 
-    /**
-     * Returns a claimed-but-unhandled item to the queue without burning an attempt. Used when no
-     * plugin handled the dispatched item (its handler plugin is disabled or absent), so the work
-     * is retried intact once a handler is available instead of being failed to death. A short
-     * cool-off (RELEASE_COOLDOWN_SECONDS) defers the retry so a stuck backlog can't starve newer
-     * handleable items; the stale error_message from any prior failure is cleared on re-queue.
-     */
-    public static function release(int $queueId): void
+    private const UNHANDLED_COOLDOWN_MAX_SECONDS = 86400;
+
+    /** Seconds an unhandled item waits: its age, from 5 minutes to 1 day, so it is not due again in every run. */
+    public static function unhandledCooldown(string $createdOn): int
+    {
+        $age = time() - (int) strtotime($createdOn);
+
+        return max(self::RELEASE_COOLDOWN_SECONDS, min(self::UNHANDLED_COOLDOWN_MAX_SECONDS, $age));
+    }
+
+    /** Re-queues a claimed item without burning an attempt and clears its error_message. */
+    public static function release(int $queueId, int $cooldownSeconds = self::RELEASE_COOLDOWN_SECONDS): void
     {
         $db        = self::db();
         $now       = (new \DateTimeImmutable())->format('Y-m-d H:i:s');
-        $nextRetry = (new \DateTimeImmutable('+' . self::RELEASE_COOLDOWN_SECONDS . ' seconds'))->format('Y-m-d H:i:s');
+        $nextRetry = (new \DateTimeImmutable('+' . $cooldownSeconds . ' seconds'))->format('Y-m-d H:i:s');
         $status    = 'pending';
 
         $db->setQuery(
