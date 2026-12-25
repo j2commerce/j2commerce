@@ -99,6 +99,7 @@ final class QueueHelper
             // NULL sorts first: within a priority, items with no retry time go ahead, then the longest due.
             ->order($db->quoteName('next_attempt_at') . ' ASC')
             ->order($db->quoteName('created_on') . ' ASC')
+            ->order($db->quoteName('j2commerce_queue_id') . ' ASC')
             ->bind(':pending', $pending)
             ->bind(':failed', $failed)
             ->bind(':now', $now)
@@ -126,17 +127,29 @@ final class QueueHelper
             ->set($db->quoteName('locked_by') . ' = :locked_by')
             ->set($db->quoteName('modified_on') . ' = :modified_on')
             ->whereIn($db->quoteName('j2commerce_queue_id'), $ids)
+            // Checked again: another run may have claimed or finished these rows since the select above.
+            ->where('(' . $db->quoteName('status') . ' = :pending OR ' . $db->quoteName('status') . ' = :failed)')
+            ->where('(' . $db->quoteName('next_attempt_at') . ' IS NULL OR ' . $db->quoteName('next_attempt_at') . ' <= :now)')
             ->bind(':processing', $processing)
             ->bind(':locked_at', $now)
             ->bind(':locked_by', $lockId)
-            ->bind(':modified_on', $now);
+            ->bind(':modified_on', $now)
+            ->bind(':pending', $pending)
+            ->bind(':failed', $failed)
+            ->bind(':now', $now);
 
         $db->setQuery($updateQuery)->execute();
 
         $fetchQuery = $db->getQuery(true)
             ->select('*')
             ->from($db->quoteName('#__j2commerce_queues'))
-            ->whereIn($db->quoteName('j2commerce_queue_id'), $ids);
+            ->whereIn($db->quoteName('j2commerce_queue_id'), $ids)
+            ->where($db->quoteName('locked_by') . ' = :locked_by')
+            ->order($db->quoteName('priority') . ' DESC')
+            ->order($db->quoteName('next_attempt_at') . ' ASC')
+            ->order($db->quoteName('created_on') . ' ASC')
+            ->order($db->quoteName('j2commerce_queue_id') . ' ASC')
+            ->bind(':locked_by', $lockId);
 
         $db->setQuery($fetchQuery);
 
