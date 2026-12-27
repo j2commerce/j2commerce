@@ -284,7 +284,7 @@ class GeocodingHelper
 
             if ($response->getStatusCode() !== 200) {
                 Log::add(
-                    'Nominatim API returned HTTP ' . $response->getStatusCode() . ' for: ' . $address,
+                    'Nominatim API returned HTTP ' . $response->getStatusCode() . ' for address ref ' . self::logReference($address),
                     Log::WARNING,
                     'com_j2commerce'
                 );
@@ -301,7 +301,7 @@ class GeocodingHelper
 
             if ($data === []) {
                 Log::add(
-                    'Nominatim returned no results for: ' . $address,
+                    'Nominatim returned no results for address ref ' . self::logReference($address),
                     Log::INFO,
                     'com_j2commerce'
                 );
@@ -310,7 +310,7 @@ class GeocodingHelper
             }
 
             if (!isset($data[0]['lat'], $data[0]['lon'])) {
-                Log::add('Nominatim returned an unreadable response for: ' . $address, Log::WARNING, 'com_j2commerce');
+                Log::add('Nominatim returned an unreadable response for address ref ' . self::logReference($address), Log::WARNING, 'com_j2commerce');
                 self::pauseRequests();
 
                 return false;
@@ -324,7 +324,8 @@ class GeocodingHelper
             ];
         } catch (\Exception $e) {
             Log::add(
-                'Nominatim geocoding error: ' . $e->getMessage(),
+                // The transport's message can repeat the request URL, which holds the address.
+                'Nominatim geocoding error (' . $e::class . ') for address ref ' . self::logReference($address),
                 Log::ERROR,
                 'com_j2commerce'
             );
@@ -332,6 +333,12 @@ class GeocodingHelper
 
             return false;
         }
+    }
+
+    /** A short reference in place of the address, so log lines can be matched to each other. */
+    private static function logReference(string $address): string
+    {
+        return substr(hash_hmac('sha256', $address, (string) Factory::getApplication()->get('secret')), 0, 8);
     }
 
     /** Rank bands: https://nominatim.org/release-docs/latest/customize/Ranking/ (postcodes have no fixed rank). */
