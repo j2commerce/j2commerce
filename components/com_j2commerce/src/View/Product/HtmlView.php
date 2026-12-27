@@ -291,7 +291,7 @@ class HtmlView extends BaseHtmlView
                 while ($category !== null && $category->id != $menuCategoryId && $category->id !== 'root' && $category->id > 1) {
                     $path[] = [
                         'title' => $category->title,
-                        'link'  => Route::_(RouteHelper::getCategoryRouteInContext((int) $category->id, $menu)),
+                        'link'  => RouteHelper::getCategoryRouteInContext((int) $category->id, $menu),
                     ];
                     $category = $category->getParent();
                 }
@@ -360,12 +360,13 @@ class HtmlView extends BaseHtmlView
         }
 
         if (empty($metaDesc) && !empty($this->item->product_short_desc)) {
-            // Strip HTML tags and limit length for meta description
-            $metaDesc = strip_tags($this->item->product_short_desc);
-            $metaDesc = \Joomla\String\StringHelper::substr($metaDesc, 0, 160);
-
-            // Clean up whitespace
-            $metaDesc = preg_replace('/\s+/', ' ', trim($metaDesc));
+            // Decode before stripping, so the text carries characters and not entities the document escapes again
+            $metaDesc = html_entity_decode($this->item->product_short_desc, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+            // Keep the text of separate blocks apart, and a "<" that opens no tag from being stripped as one
+            $metaDesc = preg_replace(['#<(?:br|/p|/li|/div|/h[1-6])\b#i', '#<(?![a-z/!?])#i'], [' $0', '< '], $metaDesc) ?? $metaDesc;
+            $metaDesc = strip_tags($metaDesc);
+            $metaDesc = trim(preg_replace('/\s+/u', ' ', $metaDesc) ?? $metaDesc);
+            $metaDesc = rtrim(\Joomla\String\StringHelper::substr($metaDesc, 0, 160));
         }
 
         if (empty($metaDesc)) {
