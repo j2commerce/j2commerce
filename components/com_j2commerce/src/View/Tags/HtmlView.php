@@ -186,7 +186,7 @@ class HtmlView extends BaseHtmlView
             $pathway = $app->getPathway();
 
             foreach (TagTreeHelper::pathBelow($menuParentId, $this->parent->id) ?? [] as $tag) {
-                $pathway->addItem($tag->title, Route::_(RouteHelper::getTagRouteInContext($tag->id, $menu)));
+                $pathway->addItem($tag->title, RouteHelper::getTagRouteInContext($tag->id, $menu));
             }
         }
 

@@ -311,7 +311,7 @@ class HtmlView extends BaseHtmlView
                     $pathCount = \count($path);
                     foreach ($path as $index => $item) {
                         $isLast = ($index === $pathCount - 1);
-                        $link   = $isLast ? '' : Route::_(RouteHelper::getCategoryRouteInContext($item['id'], $menu));
+                        $link   = $isLast ? '' : RouteHelper::getCategoryRouteInContext($item['id'], $menu);
                         $pathway->addItem($item['title'], $link);
                     }
                 }

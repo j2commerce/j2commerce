@@ -276,7 +276,7 @@ class HtmlView extends BaseHtmlView
             foreach (array_reverse($ancestors) as $ancestor) {
                 $pathway->addItem(
                     $ancestor->title,
-                    Route::_(RouteHelper::getCategoryRouteInContext((int) $ancestor->id, $activeMenu))
+                    RouteHelper::getCategoryRouteInContext((int) $ancestor->id, $activeMenu)
                 );
             }
         }
