@@ -269,7 +269,7 @@ class HtmlView extends BaseHtmlView
             foreach (TagTreeHelper::pathBelow((int) ($menu->query['id'] ?? 0) ?: TagTreeHelper::ROOT_ID, $this->tag->id) ?? [] as $pathTag) {
                 $app->getPathway()->addItem(
                     $pathTag->title,
-                    $pathTag->id === $this->tag->id ? '' : Route::_(RouteHelper::getTagRouteInContext($pathTag->id, $menu))
+                    $pathTag->id === $this->tag->id ? '' : RouteHelper::getTagRouteInContext($pathTag->id, $menu)
                 );
             }
         } elseif ($menu) {
