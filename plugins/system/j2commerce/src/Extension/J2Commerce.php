@@ -20,6 +20,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\ComponentParamsHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CurrencyHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\DownloadHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\ProductHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ProductTypeHelper;
 use J2Commerce\Component\J2commerce\Administrator\SetupGuide\SetupGuideHelper;
 use J2Commerce\Component\J2commerce\Site\Context\AdminOrderCheckoutContext;
@@ -1533,9 +1534,13 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             // Fail silently — strict-routing detection must never break the dashboard.
         }
 
-        if ($user !== null && $user->authorise('core.edit.state', 'com_menus')) {
+        if ($user !== null) {
             try {
                 foreach ($this->getOrphanedJ2CommerceMenuItems() as $orphan) {
+                    if (!$user->authorise('core.edit.state', $orphan->assetKey)) {
+                        continue;
+                    }
+
                     $result[] = [
                         'id'   => 'j2commerce_orphan_menu_' . (int) $orphan->id,
                         'text' => Text::sprintf(
@@ -1546,18 +1551,23 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                         'type'        => 'danger',
                         'icon'        => 'fa-solid fa-link-slash',
                         'dismissible' => 'none',
-                        'link'        => Route::_(
-                            'index.php?option=com_ajax&group=system&plugin=j2commerce&format=json'
-                            . '&j2c_task=unpublishmenu&id=' . (int) $orphan->id . '&' . Session::getFormToken() . '=1'
-                        ),
+                        'priority'    => 100,
+                        // Unpublishing takes the child items along, so a parent is left to the Menus screen.
+                    ] + ($orphan->leaf ? [
+                        'link'     => Route::_('index.php?option=com_ajax&group=system&plugin=j2commerce&format=json'),
+                        'post'     => ['j2c_task' => 'unpublishmenu', 'id' => (int) $orphan->id],
                         'linkText' => Text::_('COM_J2COMMERCE_ORPHAN_MENU_UNPUBLISH'),
-                        'priority' => 100,
-                    ];
+                    ] : [
+                        'link'     => Route::_('index.php?option=com_menus&view=item&layout=edit&id=' . (int) $orphan->id),
+                        'linkText' => Text::_('COM_J2COMMERCE_PRODUCT_SURFACE_MENU_EDIT'),
+                    ]);
                 }
             } catch (\Throwable $e) {
                 // Fail silently — an orphan-menu detection error must never break the dashboard.
             }
+        }
 
+        if ($user !== null && $user->authorise('core.edit.state', 'com_menus')) {
             try {
                 foreach ($this->getMissingRequiredMenuViews() as $required) {
                     $result[] = [
@@ -1663,7 +1673,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
     /**
      * Published site component menu items pointing at a com_j2commerce view.
      *
-     * @return  array<int, object{id: int, title: string, view: string}>
+     * @return  array<int, object{id: int, title: string, view: string, leaf: bool, assetKey: string}>
      */
     private function getPublishedJ2CommerceMenuLinks(): array
     {
@@ -1674,12 +1684,14 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         $type      = 'component';
 
         $query = $db->getQuery(true)
-            ->select($db->quoteName(['id', 'title', 'link']))
-            ->from($db->quoteName('#__menu'))
-            ->where($db->quoteName('client_id') . ' = :clientId')
-            ->where($db->quoteName('published') . ' = :published')
-            ->where($db->quoteName('type') . ' = :type')
-            ->where($db->quoteName('link') . ' LIKE :link')
+            ->select($db->quoteName(['m.id', 'm.title', 'm.link', 'm.lft', 'm.rgt']))
+            ->select($db->quoteName('t.id', 'menutype_id'))
+            ->from($db->quoteName('#__menu', 'm'))
+            ->join('LEFT', $db->quoteName('#__menu_types', 't'), $db->quoteName('t.menutype') . ' = ' . $db->quoteName('m.menutype'))
+            ->where($db->quoteName('m.client_id') . ' = :clientId')
+            ->where($db->quoteName('m.published') . ' = :published')
+            ->where($db->quoteName('m.type') . ' = :type')
+            ->where($db->quoteName('m.link') . ' LIKE :link')
             ->bind(':clientId', $clientId, ParameterType::INTEGER)
             ->bind(':published', $published, ParameterType::INTEGER)
             ->bind(':type', $type)
@@ -1699,6 +1711,9 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
                 'id'    => (int) $row->id,
                 'title' => (string) $row->title,
                 'view'  => (string) $queryParams['view'],
+                'leaf'  => (int) $row->rgt - (int) $row->lft === 1,
+                // The asset core's menu item model tests: the item's own menu, else the component.
+                'assetKey' => (int) $row->menutype_id > 0 ? 'com_menus.menu.' . (int) $row->menutype_id : 'com_menus',
             ];
         }
 
@@ -1966,13 +1981,13 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        if (!$app->isClient('administrator')) {
+        if (!$app->isClient('administrator') || $app->getInput()->getCmd('j2c_task', '') !== 'unpublishmenu') {
             return;
         }
 
         $dashboardUrl = Route::_('index.php?option=com_j2commerce&view=dashboard', false);
 
-        if (!Session::checkToken('get')) {
+        if ($app->getInput()->getMethod() !== 'POST' || !Session::checkToken()) {
             $app->enqueueMessage(Text::_('JINVALID_TOKEN'), 'warning');
             $app->redirect($dashboardUrl);
 
@@ -1980,43 +1995,52 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         }
 
         $user = $app->getIdentity();
+        $id   = $app->getInput()->post->getInt('id', 0);
 
-        if ($user === null || !$user->authorise('core.edit.state', 'com_menus')) {
+        if ($user === null || $user->guest) {
             $app->enqueueMessage(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'), 'warning');
             $app->redirect($dashboardUrl);
 
             return;
         }
 
-        $id = $app->getInput()->getInt('id', 0);
-
         try {
-            $isOrphan = false;
+            $target = null;
 
             foreach ($this->getOrphanedJ2CommerceMenuItems() as $orphan) {
-                if ($orphan->id === $id) {
-                    $isOrphan = true;
+                if ($orphan->id === $id && $orphan->leaf) {
+                    $target = $orphan;
 
                     break;
                 }
             }
 
-            if ($id <= 0 || !$isOrphan) {
+            if (!$user->authorise('core.edit.state', $target->assetKey ?? 'com_menus')) {
+                $app->enqueueMessage(Text::_('JLIB_APPLICATION_ERROR_ACCESS_FORBIDDEN'), 'warning');
+                $app->redirect($dashboardUrl);
+
+                return;
+            }
+
+            if ($target === null) {
                 $app->enqueueMessage(Text::_('COM_J2COMMERCE_ORPHAN_MENU_NOT_FOUND'), 'warning');
                 $app->redirect($dashboardUrl);
 
                 return;
             }
 
-            $table = $app->bootComponent('com_menus')->getMVCFactory()->createTable('Menu', 'Administrator');
-            $table->load($id);
-            $table->published = 0;
+            // Through the model, so the check-out lock and the change-state events apply as in Menus.
+            $model = $app->bootComponent('com_menus')->getMVCFactory()
+                ->createModel('Item', 'Administrator', ['ignore_request' => true]);
+            $pks = [$id];
 
-            if (!$table->store()) {
-                throw new \RuntimeException($table->getError());
+            if (!$model->publish($pks, 0)) {
+                throw new \RuntimeException((string) $model->getError());
             }
 
-            $app->enqueueMessage(Text::_('COM_J2COMMERCE_ORPHAN_MENU_UNPUBLISHED'));
+            if ($pks !== []) {
+                $app->enqueueMessage(Text::_('COM_J2COMMERCE_ORPHAN_MENU_UNPUBLISHED'));
+            }
         } catch (\Throwable $e) {
             Log::add('Orphan menu unpublish failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
             $app->enqueueMessage(Text::_('COM_J2COMMERCE_ERR_GENERIC'), 'warning');
@@ -2311,7 +2335,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         // Build the product schema
         $isVariable  = $this->isVariableProduct($product);
         $variants    = $this->getProductVariants($product);
-        $debugInfo[] = 'Product type: ' . ($product->product_type ?? 'null') . ', isVariable: ' . ($isVariable ? 'true' : 'false') . ', variants: ' . \count($variants);
+        $debugInfo[] = 'Product type: ' . preg_replace('/[^A-Za-z0-9_]/', '', (string) ($product->product_type ?? 'null')) . ', isVariable: ' . ($isVariable ? 'true' : 'false') . ', variants: ' . \count($variants);
 
         $productSchema = $this->buildProductSchema($product);
         $debugInfo[]   = 'Built schema: ' . ($productSchema['@type'] ?? 'none');
@@ -3358,7 +3382,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         // different figures for one product depending on which of them ran.
         $helper = $this->getSchemaHelper();
 
-        if ($helper === null) {
+        if ($helper === null || !$this->canPublishPrice()) {
             return [];
         }
 
@@ -3828,7 +3852,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
     /**
      * Build category path string from category ID
      *
-     * Uses the categories table path column to build a breadcrumb-style path.
+     * Reads the category and its ancestors from the nested set to build a breadcrumb-style path.
      *
      * @param   int  $categoryId  The category ID
      *
@@ -3842,61 +3866,41 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             return '';
         }
 
-        $db = $this->getDatabase();
+        $db        = $this->getDatabase();
+        $levels    = $this->getApplication()->getIdentity()?->getAuthorisedViewLevels() ?? [1];
+        $extension = 'com_content';
 
-        // Get the category path (e.g., "electronics/phones/smartphones")
+        // The category and its ancestors by nested set; the path column holds aliases, not ids.
         $query = $db->getQuery(true)
-            ->select($db->quoteName('path'))
-            ->from($db->quoteName('#__categories'))
-            ->where($db->quoteName('id') . ' = :categoryId')
-            ->bind(':categoryId', $categoryId, ParameterType::INTEGER);
+            ->select($db->quoteName(['p.title', 'p.published', 'p.access']))
+            ->from($db->quoteName('#__categories', 'c'))
+            ->join(
+                'INNER',
+                $db->quoteName('#__categories', 'p'),
+                $db->quoteName('p.lft') . ' <= ' . $db->quoteName('c.lft')
+                . ' AND ' . $db->quoteName('p.rgt') . ' >= ' . $db->quoteName('c.rgt')
+            )
+            ->where($db->quoteName('c.id') . ' = :categoryId')
+            ->where($db->quoteName('c.extension') . ' = :childExtension')
+            ->where($db->quoteName('p.extension') . ' = :extension')
+            ->where($db->quoteName('p.parent_id') . ' > 0')
+            ->order($db->quoteName('p.lft') . ' ASC')
+            ->bind(':categoryId', $categoryId, ParameterType::INTEGER)
+            ->bind(':childExtension', $extension)
+            ->bind(':extension', $extension);
 
-        $db->setQuery($query);
-        $path = $db->loadResult();
+        $titles = [];
 
-        if (empty($path)) {
-            return '';
-        }
-
-        // Get all categories in the path to build titles
-        $pathParts = explode('/', $path);
-
-        if (empty($pathParts)) {
-            return '';
-        }
-
-        // Convert path parts to integers
-        $categoryIds = array_map('intval', $pathParts);
-
-        // Get titles for all categories in the path
-        $query = $db->getQuery(true)
-            ->select($db->quoteName(['id', 'title']))
-            ->from($db->quoteName('#__categories'))
-            ->where($db->quoteName('id') . ' IN (' . implode(',', $categoryIds) . ')');
-
-        $db->setQuery($query);
-        $categories = $db->loadObjectList('id');
-
-        if (empty($categories)) {
-            return '';
-        }
-
-        // Build the title path in order
-        $pathTitles = [];
-
-        foreach ($pathParts as $catId) {
-            $catId = (int) $catId;
-
-            if (isset($categories[$catId])) {
-                $pathTitles[] = $categories[$catId]->title;
+        // One hidden level hides the whole path, as it hides the category page.
+        foreach ($db->setQuery($query)->loadObjectList() ?: [] as $level) {
+            if ((int) $level->published !== 1 || !\in_array((int) $level->access, $levels, true)) {
+                return '';
             }
+
+            $titles[] = (string) $level->title;
         }
 
-        if (empty($pathTitles)) {
-            return '';
-        }
-
-        return implode(' > ', $pathTitles);
+        return implode(' > ', $titles);
     }
 
     /**
@@ -3913,6 +3917,12 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         return Uri::current();
     }
 
+    /** The Offer follows the same store setting as the price on the rendered page. */
+    private function canPublishPrice(): bool
+    {
+        return ProductHelper::canShowPrice(J2CommerceHelper::config()->getParams());
+    }
+
     /**
      * Build offer schema
      *
@@ -3926,7 +3936,7 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
     {
         $helper = $this->getSchemaHelper();
 
-        if ($helper === null) {
+        if ($helper === null || !$this->canPublishPrice()) {
             return [];
         }
 

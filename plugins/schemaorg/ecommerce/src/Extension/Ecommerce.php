@@ -12,6 +12,8 @@ declare(strict_types=1);
 
 namespace Joomla\Plugin\Schemaorg\Ecommerce\Extension;
 
+use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\ProductHelper;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Event\Plugin\System\Schemaorg\BeforeCompileHeadEvent;
 use Joomla\CMS\Event\Plugin\System\Schemaorg\PrepareFormEvent;
@@ -25,6 +27,7 @@ use Joomla\CMS\Schemaorg\SchemaorgPrepareDateTrait;
 use Joomla\CMS\Schemaorg\SchemaorgPrepareImageTrait;
 use Joomla\CMS\Uri\Uri;
 use Joomla\Database\DatabaseInterface;
+use Joomla\Database\ParameterType;
 use Joomla\Event\Priority;
 use Joomla\Event\SubscriberInterface;
 use Joomla\Plugin\Schemaorg\Ecommerce\Event\FormPrepareEvent;
@@ -330,6 +333,7 @@ final class Ecommerce extends CMSPlugin implements SubscriberInterface
     {
         $helper  = $this->getHelper();
         $product = null;
+        $context = ['type' => null, 'id' => null];
 
         if ($helper->isJ2CommerceAvailable()) {
             $context = $this->getCurrentProductContext();
@@ -346,12 +350,47 @@ final class Ecommerce extends CMSPlugin implements SubscriberInterface
 
         $schema = $isVariable && $variantCount > 1
             ? $this->buildProductGroupSchema($entry, $product)
-            : $this->buildSimpleProductSchema($entry, $product);
+            : $this->buildSimpleProductSchema(
+                $entry,
+                $product,
+                $this->canPublishPrice() || ($product === null && !$this->isStorePage($context))
+            );
 
         return $this->cleanSchemaData($helper->normaliseStrings($schema));
     }
 
-    private function buildSimpleProductSchema(array $entry, ?object $product): array
+    /**
+     * Whether the page belongs to a store product, including one that is not shown right now.
+     *
+     * @param   array{type: string|null, id: int|null}  $context
+     */
+    private function isStorePage(array $context): bool
+    {
+        if ($context['type'] !== 'article') {
+            return $context['type'] === 'product';
+        }
+
+        try {
+            $db        = Factory::getContainer()->get(DatabaseInterface::class);
+            $source    = 'com_content';
+            $articleId = (int) $context['id'];
+
+            $query = $db->getQuery(true)
+                ->select($db->quoteName('j2commerce_product_id'))
+                ->from($db->quoteName('#__j2commerce_products'))
+                ->where($db->quoteName('product_source') . ' = :source')
+                ->where($db->quoteName('product_source_id') . ' = :articleId')
+                ->bind(':source', $source)
+                ->bind(':articleId', $articleId, ParameterType::INTEGER)
+                ->setLimit(1);
+
+            return (int) $db->setQuery($query)->loadResult() > 0;
+        } catch (\Throwable) {
+            return true;
+        }
+    }
+
+    private function buildSimpleProductSchema(array $entry, ?object $product, bool $withOffer): array
     {
         $helper = $this->getHelper();
 
@@ -390,8 +429,12 @@ final class Ecommerce extends CMSPlugin implements SubscriberInterface
             $schema['mpn'] = $entry['mpn'];
         }
 
-        $schema['brand']  = $this->buildBrandSchema($entry, $product);
-        $schema['offers'] = $this->buildOffersSchema($entry, $product);
+        $schema['brand'] = $this->buildBrandSchema($entry, $product);
+
+        // A hand-entered entry on a page with no store product is not a store price.
+        if ($withOffer) {
+            $schema['offers'] = $this->buildOffersSchema($entry, $product);
+        }
 
         if ($product) {
             $schema['url'] = $helper->getProductUrl($product);
@@ -513,6 +556,13 @@ final class Ecommerce extends CMSPlugin implements SubscriberInterface
         return null;
     }
 
+    /** The Offer follows the same store setting as the price on the rendered page. */
+    private function canPublishPrice(): bool
+    {
+        return !$this->getHelper()->isJ2CommerceAvailable()
+            || ProductHelper::canShowPrice(J2CommerceHelper::config()->getParams());
+    }
+
     private function buildOffersSchema(array $entry, ?object $product): array
     {
         $helper = $this->getHelper();
@@ -585,9 +635,10 @@ final class Ecommerce extends CMSPlugin implements SubscriberInterface
 
     private function buildVariantSchemas(object $product, array $entry): array
     {
-        $helper    = $this->getHelper();
-        $variants  = [];
-        $productId = (int) $product->j2commerce_product_id;
+        $helper          = $this->getHelper();
+        $variants        = [];
+        $productId       = (int) $product->j2commerce_product_id;
+        $canPublishPrice = $this->canPublishPrice();
 
         // Google Merchant requires image on every hasVariant Product; it does not
         // inherit the parent ProductGroup's image. Keep the parent's first image as
@@ -646,28 +697,31 @@ final class Ecommerce extends CMSPlugin implements SubscriberInterface
                 $variantSchema['image'] = $variantImage;
             }
 
-            // Override first, then the same figures the product page shows - matching the
-            // precedence buildOffersSchema() already applies to offers.price/availability.
-            $variantPrice = $this->overridePrice($override['price'] ?? null)
-                ?? $helper->getProductPrice($variant, $product);
+            if ($canPublishPrice) {
+                // Override first, then the same figures the product page shows - matching the
+                // precedence buildOffersSchema() already applies to offers.price/availability.
+                $variantPrice = $this->overridePrice($override['price'] ?? null)
+                    ?? $helper->getProductPrice($variant, $product);
 
-            $variantOffer = [
-                '@type'         => 'Offer',
-                'price'         => (string) number_format($variantPrice, 2, '.', ''),
-                'priceCurrency' => $helper->getCurrencyCode(),
-                'availability'  => !empty($override['availability'])
-                    ? (string) $override['availability']
-                    : $helper->mapAvailability($variant),
-            ];
+                $variantOffer = [
+                    '@type'         => 'Offer',
+                    'price'         => (string) number_format($variantPrice, 2, '.', ''),
+                    'priceCurrency' => $helper->getCurrencyCode(),
+                    'availability'  => !empty($override['availability'])
+                        ? (string) $override['availability']
+                        : $helper->mapAvailability($variant),
+                ];
 
-            $seller = $this->buildSellerSchema($entry);
+                $seller = $this->buildSellerSchema($entry);
 
-            if ($seller) {
-                $variantOffer['seller'] = $seller;
+                if ($seller) {
+                    $variantOffer['seller'] = $seller;
+                }
+
+                $variantSchema['offers'] = $this->dispatchOffersEvent($variantOffer, $variant, $productId);
             }
 
-            $variantSchema['offers'] = $this->dispatchOffersEvent($variantOffer, $variant, $productId);
-            $variantSchema           = $this->dispatchVariantEvent($variantSchema, $variant, $productId, $product);
+            $variantSchema = $this->dispatchVariantEvent($variantSchema, $variant, $productId, $product);
 
             $variants[] = $variantSchema;
         }

@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 defined('_JEXEC') or die;
 
+use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Language\Text;
 
 /** @var array $displayData */
@@ -22,6 +23,7 @@ $type        = htmlspecialchars($msg['type'] ?? 'info', ENT_QUOTES, 'UTF-8');
 $icon        = htmlspecialchars($msg['icon'] ?? '', ENT_QUOTES, 'UTF-8');
 $dismissible = $msg['dismissible'] ?? 'session';
 $link        = $msg['link'] ?? '';
+$post        = (array) ($msg['post'] ?? []);
 $linkText    = htmlspecialchars($msg['linkText'] ?? '', ENT_QUOTES, 'UTF-8');
 $position    = (int) ($msg['position'] ?? 0);
 $total       = (int) ($msg['total'] ?? 0);
@@ -37,7 +39,19 @@ $total       = (int) ($msg['total'] ?? 0);
 
         <div class="flex-grow-1">
             <?php echo $text; ?>
-            <?php if ($link) : ?>
+            <?php // A form carries the session token, so it is rendered for a link on this site only. ?>
+            <?php if ($post !== [] && preg_match('#^(?:/(?![/\\\\])|index\.php)#', $link)) : ?>
+                <form action="<?php echo $link; ?>" method="post" class="d-inline">
+                    <?php foreach ($post as $name => $value) : ?>
+                        <input type="hidden" name="<?php echo htmlspecialchars((string) $name, ENT_QUOTES, 'UTF-8'); ?>" value="<?php echo htmlspecialchars((string) $value, ENT_QUOTES, 'UTF-8'); ?>">
+                    <?php endforeach; ?>
+                    <?php echo HTMLHelper::_('form.token'); ?>
+                    <button type="submit" class="btn btn-sm btn-<?php echo $type; ?> ms-3 flex-shrink-0">
+                        <?php echo $linkText ?: Text::_('JOPTIONS'); ?>
+                        <span class="fa-solid fa-arrow-right ms-1" aria-hidden="true"></span>
+                    </button>
+                </form>
+            <?php elseif ($link) : ?>
                 <a href="<?php echo $link; ?>" class="btn btn-sm btn-<?php echo $type; ?> ms-3 flex-shrink-0">
                     <?php echo $linkText ?: Text::_('JOPTIONS'); ?>
                     <span class="fa-solid fa-arrow-right ms-1" aria-hidden="true"></span>
