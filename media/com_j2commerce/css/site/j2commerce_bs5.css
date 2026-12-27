@@ -184,6 +184,41 @@
     font-weight: 700;
 }
 
+/* The line under the tab is the only border: Bootstrap boxes in the other three sides, Cassiopeia adds its own bar. */
+#j2commerceProfileTabs .nav-link {
+    border: solid transparent;
+    border-width: 0 0 4px;
+}
+
+#j2commerceProfileTabs .nav-link:hover {
+    border-bottom-color: rgba(0, 0, 0, .2);
+}
+
+#j2commerce-product-detail-tab .nav-link:focus-visible,
+#j2commerceProfileTabs .nav-link:focus-visible {
+    outline: 2px solid currentcolor;
+    outline-offset: -2px;
+}
+
+#j2commerceProfileTabs .nav-link.active {
+    border-bottom-color: currentcolor;
+}
+
+#j2commerceProfileTabs .nav-link.active::after {
+    content: none;
+}
+
+/* Contrast themes paint transparent borders, so name the two colors there. */
+@media (forced-colors: active) {
+    #j2commerceProfileTabs .nav-link:not(.active) {
+        border-bottom-color: Canvas;
+    }
+
+    #j2commerceProfileTabs .nav-link.active {
+        border-bottom-color: Highlight;
+    }
+}
+
 @media (width >= 768px) {
     .j2commerce-sidebar-filters-container .offcanvas-md {
         --offcanvas-height: auto;
