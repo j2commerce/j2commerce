@@ -333,7 +333,11 @@ final class PaymentMoneyorder extends CMSPlugin implements SubscriberInterface
                 break;
 
             case 'process':
-                Session::checkToken() or die('Invalid Token');
+                // The order is placed by the payment form's own post, the request the checkout's submit-time checks ran on.
+                if ($app->getInput()->getMethod() !== 'POST' || !Session::checkToken()) {
+                    return json_encode(['error' => Text::_('JINVALID_TOKEN')]);
+                }
+
                 $result = $this->_process($data);
 
                 // Return JSON for the controller to output and handle event dispatch
@@ -348,11 +352,13 @@ final class PaymentMoneyorder extends CMSPlugin implements SubscriberInterface
         return $html;
     }
 
+    /** Settles the order the checkout dispatched; a request naming another order is refused. */
     public function _process(object $data): array
     {
-        $app     = Factory::getApplication();
-        $orderId = $app->input->getString('order_id');
-        $json    = [];
+        $orderId   = (string) ($data->order_id ?? '');
+        $requested = Factory::getApplication()->getInput()->getString('order_id', '');
+        $requested = \is_string($requested) ? trim($requested) : null;
+        $json      = [];
 
         // Load order via Table using the order_id string column (not the integer PK)
         $order = Factory::getApplication()
@@ -360,7 +366,14 @@ final class PaymentMoneyorder extends CMSPlugin implements SubscriberInterface
             ->getMVCFactory()
             ->createTable('Order', 'Administrator');
 
-        if (!$order->load(['order_id' => $orderId])) {
+        if (
+            $requested === null
+            || $orderId === ''
+            || !$order->load(['order_id' => $orderId])
+            || ($requested !== ''
+                && $requested !== (string) $order->order_id
+                && $requested !== (string) $order->j2commerce_order_id)
+        ) {
             $json['error'] = strip_tags(J2htmlHelper::translateKey($this->params->get('onerrorpayment', Text::_('PLG_J2COMMERCE_PAYMENT_MONEYORDER_ORDER_NOT_FOUND'))));
             return $json;
         }

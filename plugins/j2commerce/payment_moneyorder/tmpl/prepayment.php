@@ -60,7 +60,7 @@ $vars = $displayData['vars'];
         <?php echo htmlspecialchars(Text::_($vars->button_text), ENT_QUOTES, 'UTF-8'); ?>
     </button>
 
-    <input type="hidden" name="order_id" value="<?php echo (int) $vars->order_id; ?>" />
+    <input type="hidden" name="order_id" value="<?php echo htmlspecialchars((string) $vars->order_id, ENT_QUOTES, 'UTF-8'); ?>" />
     <input type="hidden" name="orderpayment_type" value="<?php echo htmlspecialchars($vars->orderpayment_type, ENT_QUOTES, 'UTF-8'); ?>" />
     <input type="hidden" name="hash" value="<?php echo htmlspecialchars($vars->hash, ENT_QUOTES, 'UTF-8'); ?>" />
     <input type="hidden" name="option" value="com_j2commerce" />
