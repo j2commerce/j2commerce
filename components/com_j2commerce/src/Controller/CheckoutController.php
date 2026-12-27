@@ -1799,6 +1799,9 @@ class CheckoutController extends BaseController
                 TableSaveHelper::store($existingOrder, 'checkout.confirm.orderpayment_type');
             }
 
+            // Asked before any payment form is offered: an off-site gateway takes the money without
+            // coming back through the checks confirmPayment() makes on a submitted form.
+            $refusal    = RedemptionHelper::blocksRepayment($existingOrder) ?? $this->unplacedOrderShortfall($existingOrder);
             $pluginHtml = '';
 
             $showPayment = CurrencyHelper::baseChargeAmount($existingOrder) > 0.0;
@@ -1807,7 +1810,7 @@ class CheckoutController extends BaseController
                 J2CommerceHelper::plugin()->event('ChangeShowPaymentOnTotalZero', [$existingOrder, &$showPayment]);
             }
 
-            if (!empty($orderpaymentType) && !empty($existingOrder->order_id) && $showPayment) {
+            if ($refusal === null && !empty($orderpaymentType) && !empty($existingOrder->order_id) && $showPayment) {
                 $paymentValues = [
                     'order_id'            => $existingOrder->order_id,
                     'orderpayment_id'     => $existingOrder->j2commerce_order_id ?? '',
@@ -1835,7 +1838,7 @@ class CheckoutController extends BaseController
                 'plugin_html'      => $pluginHtml,
                 'showPayment'      => !empty($orderpaymentType),
                 'free_redirect'    => '',
-                'errors'           => [],
+                'errors'           => $refusal === null ? [] : [$refusal],
                 'showTerms'        => (int) J2CommerceHelper::config()->get('show_terms', 0),
                 'termsDisplayType' => (string) J2CommerceHelper::config()->get('terms_display_type', 'link'),
                 'termsArticleId'   => $this->getTermsArticleId(),
@@ -2218,12 +2221,12 @@ class CheckoutController extends BaseController
         // path need not go through it, so the amount about to be charged is checked
         // against the cart one last time here.
         //
-        // Deliberately narrow. It runs only where the order is still this session's
-        // unfinished cart purchase: an off-site gateway return has already taken the
-        // money, and a context order was never built from a cart. Under order_placed
-        // timing a retry legitimately finds the cart emptied and has nothing to compare;
-        // under order_confirmed timing the cart is only emptied by a placed order, so no
-        // cart order there means this row is out of date too.
+        // Deliberately narrow. It runs only where the order is still unplaced: an off-site
+        // gateway return has already taken the money. A context order was never built from a
+        // cart, so it skips the cart comparison and keeps the discount and stock re-checks.
+        // Under order_placed timing a retry legitimately finds the cart emptied and has nothing
+        // to compare; under order_confirmed timing the cart is only emptied by a placed order,
+        // so no cart order there means this row is out of date too.
         // The surcharge is resolved from the payment method the stored row was saved
         // with, since that is the method that produced the stored total.
         // The gift card value a canceled or failed order held may already be back on the card and
@@ -2244,7 +2247,6 @@ class CheckoutController extends BaseController
         }
 
         if (!$tokenlessGatewayReturn
-            && !$wasContextActivated
             && !empty($orderId)
             && !empty($orderTable->j2commerce_order_id)
             && OrderStatusHelper::getType((int) ($orderTable->order_state_id ?? 0)) === OrderStatusHelper::TYPE_NEW
@@ -2264,37 +2266,39 @@ class CheckoutController extends BaseController
             $orderTable->load(['order_id' => $orderId]);
 
             if (OrderStatusHelper::getType((int) ($orderTable->order_state_id ?? 0)) !== OrderStatusHelper::TYPE_NEW) {
-                $this->refuseOutOfDateOrder();
+                $this->refuseOutOfDateOrder($wasContextActivated ? Text::_('COM_J2COMMERCE_ERR_GENERIC') : null);
 
                 return;
             }
 
             $outOfDate = false;
 
-            try {
-                // Built through the same two steps the confirm step used to produce the
-                // row on disk, so the two sides of the comparison cannot drift apart by
-                // being assembled differently.
-                $currentOrder = $this->buildCartOrder();
+            if (!$wasContextActivated) {
+                try {
+                    // Built through the same two steps the confirm step used to produce the
+                    // row on disk, so the two sides of the comparison cannot drift apart by
+                    // being assembled differently.
+                    $currentOrder = $this->buildCartOrder();
 
-                if ($currentOrder && $currentOrder->getItems()) {
-                    $this->applyPaymentTo($currentOrder, (string) ($orderTable->orderpayment_type ?? ''));
-                    $outOfDate = !$this->orderMatchesCart($orderTable, $currentOrder);
+                    if ($currentOrder && $currentOrder->getItems()) {
+                        $this->applyPaymentTo($currentOrder, (string) ($orderTable->orderpayment_type ?? ''));
+                        $outOfDate = !$this->orderMatchesCart($orderTable, $currentOrder);
 
-                    // Held to the confirm step's recording only where this session made
-                    // one for this row; orders primed by a handoff or context carry none.
-                    $recorded = (string) $this->app->getUserState('j2commerce.order_fingerprint', '');
+                        // Held to the confirm step's recording only where this session made
+                        // one for this row; orders primed by a handoff or context carry none.
+                        $recorded = (string) $this->app->getUserState('j2commerce.order_fingerprint', '');
 
-                    if (!$outOfDate && str_starts_with($recorded, $orderId . ':')) {
-                        $outOfDate = !hash_equals($recorded, $orderId . ':' . $currentOrder->getSaveFingerprint());
+                        if (!$outOfDate && str_starts_with($recorded, $orderId . ':')) {
+                            $outOfDate = !hash_equals($recorded, $orderId . ':' . $currentOrder->getSaveFingerprint());
+                        }
+                    } else {
+                        $outOfDate = $clearCartTiming !== 'order_placed';
                     }
-                } else {
-                    $outOfDate = $clearCartTiming !== 'order_placed';
+                } catch (\Throwable $e) {
+                    // The comparison could not be made. Refusing on that would strand a
+                    // shopper whose order is fine, so the discount and stock re-checks below stand alone.
+                    Log::add('checkout.confirmPayment cart re-check failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
                 }
-            } catch (\Throwable $e) {
-                // The comparison could not be made. Refusing on that would strand a
-                // shopper whose order is fine, so the discount and stock re-checks below stand alone.
-                Log::add('checkout.confirmPayment cart re-check failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
             }
 
             // Kept outside the try: the cart comparison is lenient, this is not. Coupon and
@@ -2302,11 +2306,12 @@ class CheckoutController extends BaseController
             // again against whatever was placed since the confirm step stored them.
             // Stock is read from the row rather than the cart: two rows confirmed from one
             // shared cart, or a retry whose cart is already empty, carry no other record.
-            if ($outOfDate
-                || !$this->discountsStillRedeemable($orderTable)
-                || !$this->orderStockAvailable((string) $orderId)
-            ) {
-                $this->refuseOutOfDateOrder();
+            // The default refusal speaks of a changed cart, which a context order does not have,
+            // so that one is told what fell short.
+            $shortfall = $outOfDate ? null : $this->unplacedOrderShortfall($orderTable);
+
+            if ($outOfDate || $shortfall !== null) {
+                $this->refuseOutOfDateOrder($wasContextActivated ? $shortfall : null);
 
                 return;
             }
@@ -2625,7 +2630,7 @@ class CheckoutController extends BaseController
         return $cartCleared;
     }
 
-    /** Re-runs the confirm step, which replaces the stale row; it always says why, so it never reads as a dead button. */
+    /** Sends the shopper back to the confirm step, which rebuilds a cart order; it always says why, so it never reads as a dead button. */
     private function refuseOutOfDateOrder(?string $message = null): void
     {
         $this->releasePlacementLocks();
@@ -2644,14 +2649,36 @@ class CheckoutController extends BaseController
             return;
         }
 
-        $this->app->enqueueMessage($message, 'warning');
-        $this->app->redirect($this->getCheckoutUrl());
+        // The message may carry a product name, and the system message layout prints it as HTML.
+        $this->app->enqueueMessage(htmlspecialchars($message, ENT_QUOTES, 'UTF-8', false), 'warning');
+        $this->app->redirect(CheckoutContextHelper::isActivated() ? $this->getContextCheckoutUrl() : $this->getCheckoutUrl());
     }
 
-    /** Coupon and voucher limits re-applied to an unplaced order's discounts, excluding its own rows. */
-    private function discountsStillRedeemable(object $orderTable): bool
+    /** Checkout URL that keeps the current context; without its nonce the checkout view drops the context. */
+    private function getContextCheckoutUrl(): string
     {
-        return RedemptionHelper::findShortfall($orderTable) === null;
+        $nonce = (string) (CheckoutContextHelper::getContext()['nonce'] ?? '');
+
+        // The admin-order payment link stays on core's checkout unless the provider declares it can run a context.
+        $contextUrl = (RouteHelper::getCheckoutProvider()['supports_context'] ?? false)
+            ? RouteHelper::getActiveCheckoutLink(['checkout_context' => $nonce])
+            : null;
+        $contextUrl ??= 'index.php?option=com_j2commerce&view=checkout&checkout_context=' . urlencode($nonce);
+
+        return (string) Route::_($contextUrl, false);
+    }
+
+    /**
+     * What an order of type New asks for that its coupons, vouchers or stock no longer cover, as a message.
+     * Null when it can be placed, or is of any other type; RedemptionHelper::blocksRepayment() covers released orders.
+     */
+    private function unplacedOrderShortfall(object $orderTable): ?string
+    {
+        if (OrderStatusHelper::getType((int) ($orderTable->order_state_id ?? 0)) !== OrderStatusHelper::TYPE_NEW) {
+            return null;
+        }
+
+        return RedemptionHelper::findShortfall($orderTable) ?? $this->orderStockShortfall((string) $orderTable->order_id);
     }
 
     // One named lock per stock-limited variant, use-limited coupon and voucher, in sorted order. Named
@@ -2704,21 +2731,23 @@ class CheckoutController extends BaseController
         $this->placementLocks = [];
     }
 
-    /** Stock checked from the stored lines by the same rules the confirm step applies to the cart. */
-    private function orderStockAvailable(string $orderId): bool
+    /** Stock checked from the stored lines by ProductHelper::checkStockStatus(), as the confirm step does; names the first short line. */
+    private function orderStockShortfall(string $orderId): ?string
     {
         $db    = Factory::getContainer()->get(DatabaseInterface::class);
         $query = $db->getQuery(true)
-            ->select($db->quoteName(['variant_id', 'orderitem_quantity']))
+            ->select($db->quoteName(['variant_id', 'orderitem_quantity', 'orderitem_name']))
             ->from($db->quoteName('#__j2commerce_orderitems'))
             ->where($db->quoteName('order_id') . ' = :orderId')
             ->where($db->quoteName('variant_id') . ' > 0')
             ->bind(':orderId', $orderId);
 
         $wanted = [];
+        $names  = [];
 
         foreach ($db->setQuery($query)->loadObjectList() ?: [] as $line) {
             $wanted[(int) $line->variant_id] = ($wanted[(int) $line->variant_id] ?? 0) + (int) $line->orderitem_quantity;
+            $names[(int) $line->variant_id] ??= (string) $line->orderitem_name;
         }
 
         foreach ($wanted as $variantId => $quantity) {
@@ -2732,11 +2761,11 @@ class CheckoutController extends BaseController
             $variant->quantity = ProductHelper::getStockQuantity($variantId);
 
             if (!ProductHelper::checkStockStatus($variant, $quantity)) {
-                return false;
+                return Text::sprintf('COM_J2COMMERCE_CART_ITEM_STOCK_NOT_AVAILABLE', $names[$variantId]);
             }
         }
 
-        return true;
+        return null;
     }
 
     /** The unplaced row shaped for AfterOrderValidate listeners: getItems() plus the order columns, not a CartOrder. */
@@ -3487,15 +3516,7 @@ class CheckoutController extends BaseController
             'expires' => time() + 1800,
         ], 'j2commerce');
 
-        $nonce = (string) (CheckoutContextHelper::getContext()['nonce'] ?? '');
-
-        // The admin-order payment link stays on core's checkout unless the provider declares it can run a context.
-        $contextUrl = (RouteHelper::getCheckoutProvider()['supports_context'] ?? false)
-            ? RouteHelper::getActiveCheckoutLink(['checkout_context' => $nonce])
-            : null;
-        $contextUrl ??= 'index.php?option=com_j2commerce&view=checkout&checkout_context=' . urlencode($nonce);
-
-        $this->app->redirect(Route::_($contextUrl, false));
+        $this->app->redirect($this->getContextCheckoutUrl());
     }
 
     protected function getUserFirstAddress(int $userId): ?object
