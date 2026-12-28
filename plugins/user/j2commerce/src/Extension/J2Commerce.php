@@ -405,19 +405,28 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             $address             = new \stdClass();
             $address->user_id    = $userId;
             $address->email      = $user->email;
-            $address->first_name = $values['first_name'] ?? '';
-            $address->last_name  = $values['last_name'] ?? '';
-            $address->address_1  = $values['address_1'] ?? '';
-            $address->address_2  = $values['address_2'] ?? '';
-            $address->city       = $values['city'] ?? '';
-            $address->zip        = $values['zip'] ?? '';
-            $address->zone_id    = $values['zone_id'] ?? '';
-            $address->country_id = $values['country_id'] ?? '';
-            $address->phone_1    = $values['phone_1'] ?? '';
-            $address->phone_2    = $values['phone_2'] ?? '';
-            $address->company    = $values['company'] ?? '';
-            $address->tax_number = $values['tax_number'] ?? '';
             $address->type       = 'billing';
+
+            $columns = [
+                'first_name', 'last_name', 'address_1', 'address_2', 'city', 'zip', 'zone_id', 'country_id',
+                'phone_1', 'phone_2', 'company', 'tax_number',
+            ];
+
+            foreach ($columns as $column) {
+                // An update leaves any of these columns the form did not submit as it is.
+                if (!$isUpdate || isset($data[$column])) {
+                    $address->$column = $values[$column] ?? '';
+                }
+            }
+
+            // A zone belongs to its country, so it does not outlive a change of country.
+            if ($isUpdate && isset($data['country_id']) && !isset($data['zone_id'])) {
+                $stored = \J2Commerce\Component\J2commerce\Administrator\Helper\UserHelper::getCustomerAddress($addressId);
+
+                if ((string) $values['country_id'] !== (string) $stored?->country_id) {
+                    $address->zone_id = '';
+                }
+            }
 
             if ($isUpdate) {
                 $address->j2commerce_address_id = $addressId;
