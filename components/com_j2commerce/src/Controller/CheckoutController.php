@@ -316,6 +316,21 @@ class CheckoutController extends BaseController
         $this->clearShippingSelection();
     }
 
+    /**
+     * Drop the ship-to country, zone, postcode and city. A cart without a shipping step never
+     * replaces them, and tax by shipping address reads them before the billing address.
+     */
+    private function clearShippingDestination(): void
+    {
+        $session = $this->app->getSession();
+
+        foreach (['shipping_country_id', 'shipping_zone_id', 'shipping_postcode', 'shipping_city'] as $key) {
+            $session->clear($key, 'j2commerce');
+        }
+
+        $this->clearShippingSelection();
+    }
+
     // =========================================================================
     // STEP 1: Login / Account Type
     // =========================================================================
@@ -429,11 +444,10 @@ class CheckoutController extends BaseController
         $params = J2CommerceHelper::config();
 
         if ($loggedUser && $loggedUser->id) {
-            $addressInfo = $this->getUserFirstAddress((int) $loggedUser->id);
+            $taxDefault  = $params->get('config_tax_default', 'billing');
+            $addressInfo = $this->getUserFirstAddress((int) $loggedUser->id, $taxDefault);
 
             if ($addressInfo) {
-                $taxDefault = $params->get('config_tax_default', 'billing');
-
                 if ($taxDefault === 'shipping') {
                     $session->set('shipping_country_id', (int) $addressInfo->country_id, 'j2commerce');
                     $session->set('shipping_zone_id', (int) $addressInfo->zone_id, 'j2commerce');
@@ -805,10 +819,11 @@ class CheckoutController extends BaseController
                 // stopping on a missing one. The guest arm in guestValidate() has
                 // always cleared; these two are now symmetric.
                 $session->clear('shipping_address_id', 'j2commerce');
-                $this->clearShippingSelection();
+                $this->clearShippingDestination();
             }
 
             $session->clear('guest', 'j2commerce');
+            $session->clear('guest_shipping', 'j2commerce');
             $session->clear('payment_method', 'j2commerce');
             $session->clear('payment_methods', 'j2commerce');
 
@@ -973,6 +988,7 @@ class CheckoutController extends BaseController
             $this->setShippingSession($addressData);
         } else {
             $session->clear('guest_shipping', 'j2commerce');
+            $this->clearShippingDestination();
         }
 
         $session->clear('payment_method', 'j2commerce');
@@ -1123,6 +1139,10 @@ class CheckoutController extends BaseController
             $session->clear('payment_methods', 'j2commerce');
         }
 
+        // The order falls back to a guest ship-to when a member has no shipping_address_id, so a
+        // ship-to entered before signing in must not outlive this step.
+        $session->clear('guest_shipping', 'j2commerce');
+
         // If "shipping same as billing" checkbox was checked, sync shipping address + geo data
         $shippingSameAsBilling = $this->input->getInt('shipping_address', 0);
 
@@ -1140,7 +1160,7 @@ class CheckoutController extends BaseController
         } else {
             // See registerValidate(): the unticked arm clears rather than inheriting.
             $session->clear('shipping_address_id', 'j2commerce');
-            $this->clearShippingSelection();
+            $this->clearShippingDestination();
         }
 
         J2CommerceHelper::plugin()->event('CheckoutValidateBilling', [&$json]);
@@ -3519,14 +3539,19 @@ class CheckoutController extends BaseController
         $this->app->redirect($this->getContextCheckoutUrl());
     }
 
-    protected function getUserFirstAddress(int $userId): ?object
+    /** Prefers $type and falls back to the other customer address. Vendor and other rows share the table. */
+    protected function getUserFirstAddress(int $userId, string $type = 'billing'): ?object
     {
         $db    = Factory::getContainer()->get(\Joomla\Database\DatabaseInterface::class);
         $query = $db->getQuery(true)
             ->select('*')
             ->from($db->quoteName('#__j2commerce_addresses'))
             ->where($db->quoteName('user_id') . ' = :userId')
+            ->whereIn($db->quoteName('type'), ['billing', 'shipping'], \Joomla\Database\ParameterType::STRING)
             ->bind(':userId', $userId, \Joomla\Database\ParameterType::INTEGER)
+            ->bind(':type', $type)
+            ->order('CASE WHEN ' . $db->quoteName('type') . ' = :type THEN 0 ELSE 1 END')
+            ->order($db->quoteName('j2commerce_address_id') . ' ASC')
             ->setLimit(1);
 
         $db->setQuery($query);
