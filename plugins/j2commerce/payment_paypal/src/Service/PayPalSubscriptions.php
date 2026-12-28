@@ -370,16 +370,17 @@ final class PayPalSubscriptions
         return ($response['status'] ?? 0) >= 200 && ($response['status'] ?? 0) < 300;
     }
 
-    /** Sales billed on the subscription in the last day (its first cycle at approval time). */
-    public function listTransactions(string $paypalSubscriptionId): array
+    /** Sales billed on the subscription since $from (a Unix time; the last day when 0). Null when PayPal did not return the list. */
+    public function listTransactions(string $paypalSubscriptionId, int $from = 0): ?array
     {
         $response = $this->client->request(
             'GET',
             '/v1/billing/subscriptions/' . urlencode($paypalSubscriptionId) . '/transactions?start_time='
-            . rawurlencode(gmdate('Y-m-d\TH:i:s\Z', time() - 86400)) . '&end_time=' . rawurlencode(gmdate('Y-m-d\TH:i:s\Z', time() + 3600))
+            . rawurlencode(gmdate('Y-m-d\TH:i:s\Z', $from > 0 ? $from - 300 : time() - 86400))
+            . '&end_time=' . rawurlencode(gmdate('Y-m-d\TH:i:s\Z', time() + 3600))
         );
 
-        return (int) ($response['status'] ?? 0) === 200 ? (array) ($response['body']['transactions'] ?? []) : [];
+        return (int) ($response['status'] ?? 0) === 200 ? (array) ($response['body']['transactions'] ?? []) : null;
     }
 
     public function getSubscriptionDetails(string $paypalSubscriptionId): array

@@ -100,6 +100,9 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
      */
     private const ALWAYS_LOGGED = Log::WARNING | Log::ERROR | Log::CRITICAL | Log::ALERT | Log::EMERGENCY;
 
+    /** PayPal event bodies are a few kilobytes; this leaves ample room. */
+    private const MAX_WEBHOOK_BODY = 262144;
+
     public function __construct(
         DispatcherInterface $dispatcher,
         array $config,
@@ -295,7 +298,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
     {
         if (
             $paid
-            && $idKey === 'capture_id'
+            && \in_array($idKey, ['capture_id', 'paypal_subscription_id'], true)
             && PayPalOrderStates::isSettledOrSettling((string) ($orderTable->transaction_status ?? ''))
         ) {
             // Until the owner has stored the order, the buyer is told the payment is being
@@ -600,10 +603,27 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
      */
     private function handleWebhook(): array
     {
-        $rawBody = file_get_contents('php://input');
+        // PayPal sends all five signature headers with every delivery, and verification needs them.
+        foreach (['TRANSMISSION_ID', 'TRANSMISSION_SIG', 'TRANSMISSION_TIME', 'AUTH_ALGO', 'CERT_URL'] as $header) {
+            if (trim((string) Factory::getApplication()->getInput()->server->getString('HTTP_PAYPAL_' . $header, '')) === '') {
+                return ['status' => 400, 'message' => 'Missing signature headers'];
+            }
+        }
+
+        $rawBody = file_get_contents('php://input', false, null, 0, self::MAX_WEBHOOK_BODY + 1);
 
         if ($rawBody === false || $rawBody === '') {
             return ['status' => 400, 'message' => 'No body'];
+        }
+
+        if (\strlen($rawBody) > self::MAX_WEBHOOK_BODY) {
+            return ['status' => 413, 'message' => 'Body too large'];
+        }
+
+        $payload = json_decode($rawBody, true);
+
+        if (!\is_array($payload) || !\is_string($payload['event_type'] ?? null) || $payload['event_type'] === '') {
+            return ['status' => 400, 'message' => 'Invalid event payload'];
         }
 
         $webhookId = (bool) $this->params->get('sandbox', 0)
@@ -1421,7 +1441,8 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             default       => 'onJ2CommerceFailedRenewalPayment',
         };
 
-        $this->dispatchRenewalOutcome($followUp, $subscription, $order, $status === 'success' ? true : null, $status === 'success' ? '' : (string) $error);
+        // A sale the notification already counted has moved the schedule; the renewal is still reported paid.
+        $this->dispatchRenewalOutcome($followUp, $subscription, $order, $status === 'success' ? empty($extra['schedule_advanced']) : null, $status === 'success' ? '' : (string) $error);
     }
 
     /**
@@ -1486,6 +1507,13 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                 $this->flagRenewalAmountMismatch((string) ($order->order_id ?? ''), (float) $response['AMT'], (string) ($response['CURRENCYCODE'] ?? $currencyCode), $amount, $currencyCode);
             }
 
+            // Same rule as the Orders API leg and the express checkout: only a completed payment confirms the order.
+            $paymentStatus = (string) ($response['PAYMENTSTATUS'] ?? '');
+
+            if (!\in_array($paymentStatus, ['Completed', 'Completed-Funds-Held'], true)) {
+                return $this->holdNvpRenewal($source === $orderTable ? $orderTable : null, $transId, $paymentStatus, $response, $currencyCode);
+            }
+
             $this->finalizeRenewalOrder(
                 $order,
                 $transId,
@@ -1515,6 +1543,67 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         $terminal = \in_array($code, ['10201', '11451', '11452'], true);
 
         return ['failed', PayPalNvpClient::getErrorMessage($response), ['gateway_response' => $response] + ($terminal ? ['agreement_canceled' => true] : [])];
+    }
+
+    /**
+     * A reference transaction PayPal accepted but has not completed. The order stays awaiting payment;
+     * no REST webhook settles a classic payment, so staff confirm or cancel it once PayPal decides.
+     *
+     * @param  array<string, mixed>  $response
+     * @return array{0: string, 1: ?string, 2: array<string, mixed>}  [status, error, extra]
+     */
+    private function holdNvpRenewal(?object $orderTable, string $transId, string $paymentStatus, array $response, string $currencyCode): array
+    {
+        $extra = ['transaction_id' => $transId, 'gateway_response' => $response];
+
+        if ($orderTable === null) {
+            $this->log('NVP renewal payment ' . $transId . ' (' . $paymentStatus . ') has no order row to hold it on', Log::ERROR);
+
+            return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), $extra];
+        }
+
+        // Only a status naming a refusal is a decline, as recordUnsettledPayment() reads it.
+        if ($transId === '' || \in_array(strtoupper($paymentStatus), ['DENIED', 'DECLINED', 'FAILED', 'EXPIRED', 'VOIDED'], true)) {
+            return ['failed', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), $extra];
+        }
+
+        // PayPal may still collect this payment, so it goes on the ledger before the hold, as the Orders API leg does.
+        $this->recordLedgerCharge(
+            (string) $orderTable->order_id,
+            $transId,
+            (float) ($response['AMT'] ?? 0),
+            (string) ($response['CURRENCYCODE'] ?? $currencyCode)
+        );
+
+        try {
+            $held = $this->recordUnsettledPayment($orderTable, $transId, $paymentStatus, [
+                'transaction_id' => $transId,
+                'mode'           => 'renewal_nvp',
+                'payment_status' => $paymentStatus,
+                'pending_reason' => $response['PENDINGREASON'] ?? null,
+                'reason_code'    => $response['REASONCODE'] ?? null,
+            ], 'transaction_id');
+        } catch (\Throwable $e) {
+            $this->log('NVP renewal hold failed for payment ' . $transId . ': ' . $e->getMessage(), Log::ERROR);
+            $held = [];
+        }
+
+        // Both outcomes below report 'success' so the accepted charge is not sent again; the order stays awaiting payment.
+        if (empty($held['pending'])) {
+            $this->log('NVP renewal payment ' . $transId . ' (' . $paymentStatus . ') could not be held on order ' . $orderTable->order_id, Log::ERROR);
+            PayPalOrderStates::addHistoryOnce(
+                $this->getDatabase(),
+                $orderTable,
+                Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_RENEWAL_CAPTURE_NOT_HELD', $transId)
+            );
+
+            return ['success', null, ['pending' => true] + $extra];
+        }
+
+        $this->log('NVP renewal payment ' . $transId . ' held by PayPal for order ' . $orderTable->order_id . ' - manual review required', Log::ERROR);
+        PayPalOrderStates::addHistoryOnce($this->getDatabase(), $orderTable, Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_PENDING_REVIEW'));
+
+        return ['success', null, ['pending' => true] + $extra];
     }
 
     /**
@@ -1775,6 +1864,59 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         return implode(', ', array_filter(array_map('trim', $db->setQuery($query)->loadColumn() ?: [])));
     }
 
+    /**
+     * Coupon and voucher limits for an order a buyer placed. A renewal order the subscription app
+     * made carries its discount by the product's own setting, so the limits are not applied to it.
+     */
+    private function blocksCheckoutPlacement(object $orderTable): ?string
+    {
+        return (int) ($orderTable->subscription_id ?? 0) > 0 ? null : RedemptionHelper::blocksPlacement($orderTable);
+    }
+
+    private function isChargedToAnotherOrder(string $txnId, int $orderPk): bool
+    {
+        $db    = $this->getDatabase();
+        $query = $db->getQuery(true)
+            ->select('COUNT(*)')
+            ->from($db->quoteName('#__j2commerce_ordertransactions'))
+            ->where($db->quoteName('gateway_txn_id') . ' = :txnId')
+            ->where($db->quoteName('order_id') . ' <> :orderPk')
+            ->bind(':txnId', $txnId)
+            ->bind(':orderPk', $orderPk, ParameterType::INTEGER);
+
+        // A sale the renewal notification counted has been used too, though it sits on no order.
+        return (int) $db->setQuery($query)->loadResult() > 0 || $this->getPayPalWebhooks()->isSaleCounted($txnId);
+    }
+
+    /**
+     * Puts a sale on this order's ledger unless another order holds it, one request at a time per sale.
+     * True when recorded, false when it is another order's, null when the lock was not had or the
+     * write did not land.
+     *
+     * @param array{id: string, amount: float, currency: string} $payment
+     */
+    private function recordSaleOnce(string $orderIdString, int $orderPk, array $payment): ?bool
+    {
+        $locks = RedemptionHelper::acquireLocks(['ps:' . md5($payment['id'])]);
+
+        if ($locks === null) {
+            return null;
+        }
+
+        try {
+            if ($this->isChargedToAnotherOrder($payment['id'], $orderPk)) {
+                return false;
+            }
+
+            $this->recordLedgerCharge($orderIdString, $payment['id'], $payment['amount'], $payment['currency']);
+
+            // A write that did not land leaves the sale unrecorded, so it is not reported as recorded.
+            return \in_array($payment['id'], array_column(OrderTransactionHelper::getCharges($orderPk), 'gateway_txn_id'), true) ? true : null;
+        } finally {
+            RedemptionHelper::releaseLocks($locks);
+        }
+    }
+
     /** Ledger charge for a payment taken outside the Orders v2 capture, so the order view can refund it. Dedupes on the id. */
     private function recordLedgerCharge(string $orderIdString, string $txnId, float $amount, string $currency): void
     {
@@ -1793,7 +1935,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             )->loadResult();
 
             if ($orderPk > 0) {
-                OrderTransactionHelper::addCharge($orderPk, $this->_name, $txnId, $amount, strtoupper($currency));
+                OrderTransactionHelper::addCharge($orderPk, $this->_name, $txnId, $amount, strtoupper($currency), promote: false);
             }
         } catch (\Throwable $e) {
             $this->log('Ledger charge not recorded for order ' . $orderIdString . ': ' . $e->getMessage(), Log::ERROR);
@@ -1816,6 +1958,25 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             }
 
             $this->recordLedgerCharge((string) $orderTable->order_id, $transactionId, $amount, $currency);
+
+            // A settled or refunded order is never rewritten by a later payment; staff see the payment instead.
+            $confirmedId = PayPalOrderStates::resolve($this->params, PayPalOrderStates::CONFIRMED);
+            $settled     = ($confirmedId > 0 && (int) $orderTable->order_state_id === $confirmedId)
+                || strtoupper((string) ($orderTable->transaction_status ?? '')) === 'COMPLETED';
+
+            // A settled order with no payment id was confirmed ahead of its payment: this payment is its own.
+            $settledBy = (string) ($orderTable->transaction_id ?? '');
+
+            if ((float) ($orderTable->order_refund ?? 0) > 0 || ($settled && $settledBy !== '' && $settledBy !== $transactionId)) {
+                $this->log('finalizeRenewalOrder: order ' . $orderTable->order_id . ' is already settled or refunded; payment ' . $transactionId . ' not applied', Log::ERROR);
+                PayPalOrderStates::addHistoryOnce(
+                    $this->getDatabase(),
+                    $orderTable,
+                    Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_RENEWAL_PAYMENT_NOT_APPLIED', $transactionId)
+                );
+
+                return false;
+            }
 
             $orderTable->transaction_id      = $transactionId;
             $orderTable->transaction_status  = 'Completed';
@@ -1867,19 +2028,35 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
         }
 
+        $extra = ['gateway_response' => $outcome['gateway_response'] ?? null, 'transaction_id' => $outcome['transaction_id'] ?? null];
+
         if (($outcome['status'] ?? '') === 'success') {
-            $this->recordLedgerCharge(
-                (string) ($order->order_id ?? ''),
-                (string) ($outcome['transaction_id'] ?? ''),
-                CurrencyHelper::convertForOrder((float) ($order->order_total ?? 0), $order),
-                $this->getCurrency($order)
-            );
+            $saleId = (string) ($outcome['transaction_id'] ?? '');
+            // The sale notification counts the same sale; whichever comes first moves the schedule.
+            $locks = $saleId === '' ? [] : RedemptionHelper::acquireLocks(['ps:' . md5($saleId)]);
+
+            try {
+                if ($locks === null || ($saleId !== '' && $this->getPayPalWebhooks()->isSaleCounted($saleId))) {
+                    $extra['schedule_advanced'] = true;
+                } elseif ($saleId !== '') {
+                    $this->getPayPalWebhooks()->recordCountedSale($saleId);
+                }
+
+                $this->recordLedgerCharge(
+                    (string) ($order->order_id ?? ''),
+                    $saleId,
+                    CurrencyHelper::convertForOrder((float) ($order->order_total ?? 0), $order),
+                    $this->getCurrency($order)
+                );
+            } finally {
+                RedemptionHelper::releaseLocks($locks ?? []);
+            }
         }
 
         return [
             (string) ($outcome['status'] ?? 'failed'),
             isset($outcome['error']) ? (string) $outcome['error'] : null,
-            ['gateway_response' => $outcome['gateway_response'] ?? null, 'transaction_id' => $outcome['transaction_id'] ?? null],
+            $extra,
         ];
     }
 
@@ -2227,6 +2404,8 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
      */
     public function createPayPalSubscriptionForOrder(array $data): array
     {
+        $placementLocks = [];
+
         try {
             $orderId = (string) ($data['order_id'] ?? '');
 
@@ -2259,6 +2438,26 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             ) {
                 return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_INVALID_REQUEST')];
             }
+
+            // The same placement rules the one-off checkout applies, before anything exists at PayPal.
+            $placementLocks = RedemptionHelper::acquireLocks(RedemptionHelper::lockKeys($orderId));
+
+            if ($placementLocks === null) {
+                $placementLocks = [];
+                $this->log('createPayPalSubscriptionForOrder: placement locks not available - order_id: ' . $orderId, Log::ERROR);
+
+                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
+            }
+
+            if (($refusal = RedemptionHelper::blocksRepayment($orderTable) ?? $this->blocksCheckoutPlacement($orderTable)) !== null) {
+                $this->log('createPayPalSubscriptionForOrder: discount no longer redeemable - order_id: ' . $orderId . ': ' . $refusal, Log::ERROR);
+
+                return ['success' => false, 'error' => $refusal];
+            }
+
+            // The check reserves nothing; approval takes the locks again and checks again.
+            RedemptionHelper::releaseLocks($placementLocks);
+            $placementLocks = [];
 
             $stub = $this->buildSubscriptionStubFromOrder($orderId);
 
@@ -2399,19 +2598,27 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             $this->log('createPayPalSubscriptionForOrder exception: ' . $e->getMessage(), Log::ERROR);
 
             return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
+        } finally {
+            RedemptionHelper::releaseLocks($placementLocks);
         }
     }
 
     /**
-     * onApprove branch for subscription carts. PayPal already auto-charged the
-     * first cycle as part of subscription activation — we just verify it went
-     * ACTIVE and mark the local order paid. No Orders v2 capture call needed.
+     * onApprove branch for subscription carts. PayPal bills the first payment itself, so no
+     * Orders v2 capture call is made: the order is marked paid once PayPal shows the subscription
+     * ACTIVE and that first payment completed for what the order charges. Until it does, the order
+     * is held awaiting payment and the sale webhook comes back through here to settle it.
      *
      * The subsequent onJ2CommerceAfterPayment listener (priority -100) writes
      * the paypal_subscription_id metakey to link the local subscription row.
+     *
+     * @param array{id: string, amount: float, currency: string}|null $verifiedSale A completed sale on this
+     *        subscription that a signature-checked webhook delivered; PayPal is not asked again for it.
      */
-    public function finalizePayPalSubscriptionApproval(string $orderIdString, string $paypalSubscriptionId): array
+    public function finalizePayPalSubscriptionApproval(string $orderIdString, string $paypalSubscriptionId, ?array $verifiedSale = null): array
     {
+        $placementLocks = [];
+
         try {
             if ($orderIdString === '') {
                 return ['success' => false, 'error' => 'Missing order_id'];
@@ -2455,8 +2662,29 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             ) {
                 $this->log('finalizePayPalSubscriptionApproval: order not in a finalizable state - order_id: ' . $orderIdString . ', state: ' . $orderTable->order_state_id, Log::ERROR);
 
-                // A repeat approval finishes AfterPayment for an order whose owner stored it and died first.
+                // Another request, usually the sale notification, has settled or is settling this order.
+                if (
+                    (float) ($orderTable->order_refund ?? 0) <= 0
+                    && PayPalOrderStates::isSettledOrSettling((string) ($orderTable->transaction_status ?? ''))
+                ) {
+                    return $this->settledElsewhere($orderTable, 'paypal_subscription_id', true);
+                }
+
+                // Finishes follow-ups an earlier request stored but did not complete, where any are due.
                 PayPalOrderStates::recoverFollowUps($this->getDatabase(), $orderTable, $this->params);
+
+                // A notified sale stays on the order's ledger, where staff can see and refund it.
+                if (
+                    $verifiedSale !== null
+                    && (string) ($verifiedSale['id'] ?? '') !== ''
+                    && $this->recordSaleOnce($orderIdString, (int) $orderTable->j2commerce_order_id, [
+                        'id'       => (string) $verifiedSale['id'],
+                        'amount'   => (float) ($verifiedSale['amount'] ?? 0),
+                        'currency' => (string) ($verifiedSale['currency'] ?? ''),
+                    ]) === null
+                ) {
+                    return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), 'transient' => true];
+                }
 
                 return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_INVALID_REQUEST')];
             }
@@ -2481,7 +2709,30 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                     Log::WARNING
                 );
 
-                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
+                $lookup = (int) ($info['status'] ?? 0);
+
+                // A notified sale whose subscription could not be read is delivered again.
+                if ($verifiedSale !== null && ($lookup !== 200 || $status === 'APPROVED')) {
+                    return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), 'transient' => true];
+                }
+
+                // A completed sale on a subscription PayPal does not show as active is money received: held for staff.
+                if ($verifiedSale !== null) {
+                    return $this->holdSubscriptionPaymentForReview(
+                        $orderTable,
+                        $paypalSubscriptionId,
+                        $status,
+                        $verifiedSale,
+                        Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_SUBSCRIPTION_INACTIVE_REVIEW', $paypalSubscriptionId)
+                    );
+                }
+
+                // A lookup PayPal did not answer, or an approval it has not activated yet, is worth another delivery.
+                return [
+                    'success'   => false,
+                    'error'     => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'),
+                    'transient' => $status === 'APPROVED' || $lookup === 0 || $lookup === 429 || $lookup >= 500,
+                ];
             }
 
             // The plan was priced from this order when it was created, so the subscription must
@@ -2493,27 +2744,124 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                 $this->log('finalizePayPalSubscriptionApproval: plan mismatch on order ' . $orderIdString, Log::ERROR);
 
                 // PayPal has billed the first cycle by now, so staff see it on the order too.
-                PayPalOrderStates::addHistoryOnce(
-                    $this->getDatabase(),
-                    $orderTable,
-                    Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_SUBSCRIPTION_PLAN_MISMATCH', $paypalSubscriptionId)
-                );
+                $note = Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_SUBSCRIPTION_PLAN_MISMATCH', $paypalSubscriptionId);
+
+                // A notified sale is recorded on the order and held with the same note.
+                if ($verifiedSale !== null) {
+                    return $this->holdSubscriptionPaymentForReview($orderTable, $paypalSubscriptionId, $status, $verifiedSale, $note);
+                }
+
+                PayPalOrderStates::addHistoryOnce($this->getDatabase(), $orderTable, $note);
 
                 return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
             }
 
-            // The first cycle's sale is the refundable payment (the I- subscription id is not), so it
-            // goes on the ledger ahead of the claim, as the capture path does. PayPal bills it as part
-            // of activation; a sale that has not posted yet is recorded by the sale webhook instead.
-            foreach ($this->getPayPalSubscriptions()->listTransactions($paypalSubscriptionId) as $sale) {
-                if (\in_array(strtoupper((string) ($sale['status'] ?? '')), ['COMPLETED', 'PENDING'], true)) {
-                    $this->recordLedgerCharge(
-                        $orderIdString,
-                        (string) ($sale['id'] ?? ''),
-                        (float) ($sale['amount_with_breakdown']['gross_amount']['value'] ?? 0),
-                        (string) ($sale['amount_with_breakdown']['gross_amount']['currency_code'] ?? '')
-                    );
+            // An active subscription is not a payment. The order is paid once PayPal shows the first
+            // payment completed for the amount and currency the plan bills first: this order's total.
+            $expectedCcy    = strtoupper($this->getCurrency($orderTable));
+            $expectedAmount = (float) PayPalCurrencyHelper::format(
+                CurrencyHelper::convertForOrder((float) ($orderTable->order_total ?? 0), $orderTable),
+                $expectedCcy
+            );
+
+            if ($verifiedSale !== null) {
+                // A sale without an id, or one another order already holds, is not this order's payment; the order is left as it is.
+                if (
+                    (string) ($verifiedSale['id'] ?? '') === ''
+                    || $this->isChargedToAnotherOrder((string) $verifiedSale['id'], (int) $orderTable->j2commerce_order_id)
+                ) {
+                    return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_INVALID_REQUEST')];
                 }
+
+                // Compared even when nothing is due on the first cycle, so a collected amount is never dropped.
+                $saleCcy = strtoupper((string) ($verifiedSale['currency'] ?? ''));
+                $payment = [
+                    'state' => $expectedAmount > 0 && $saleCcy === $expectedCcy && PayPalCurrencyHelper::sameAmount((float) ($verifiedSale['amount'] ?? 0), $expectedAmount, $expectedCcy)
+                        ? 'paid'
+                        : 'mismatch',
+                    'id'       => (string) ($verifiedSale['id'] ?? ''),
+                    'amount'   => (float) ($verifiedSale['amount'] ?? 0),
+                    'currency' => $saleCcy,
+                ];
+            } elseif ($expectedAmount <= 0) {
+                // A payment already held on the order for review keeps it held: nothing was due, yet something was collected.
+                if (!empty($details['payment_under_review']) || OrderTransactionHelper::getCharges((int) $orderTable->j2commerce_order_id) !== []) {
+                    return ['success' => false, 'pending' => true, 'review' => true, 'error' => Text::_('COM_J2COMMERCE_PAYPAL_PAYMENT_PENDING')];
+                }
+
+                // Nothing is due on the first cycle, so there is no payment to wait for.
+                $payment = ['state' => 'paid', 'id' => '', 'amount' => 0.0, 'currency' => $expectedCcy];
+            } else {
+                $payment = $this->findFirstSubscriptionPayment($paypalSubscriptionId, $expectedAmount, $expectedCcy, 3, $orderTable);
+            }
+
+            if ($payment['state'] === 'mismatch') {
+                $this->log(
+                    'finalizePayPalSubscriptionApproval: Amount/currency mismatch - paid ' . $payment['amount'] . ' ' . $payment['currency']
+                    . ', expected ' . $expectedAmount . ' ' . $expectedCcy . ' for order_id: ' . $orderIdString,
+                    Log::ERROR
+                );
+
+                // PayPal collected it, so the order is held for staff; the sale goes on the ledger when its id is known.
+                return $this->holdSubscriptionPaymentForReview($orderTable, $paypalSubscriptionId, $status, $payment, Text::sprintf(
+                    'COM_J2COMMERCE_ORDER_HISTORY_PAYMENT_MISMATCH',
+                    $payment['amount'] . ' ' . $payment['currency'],
+                    $expectedAmount . ' ' . $expectedCcy
+                ));
+            }
+
+            $holdDetails = [
+                'paypal_subscription_id' => $paypalSubscriptionId,
+                'subscription_status'    => $status,
+            ];
+
+            if ($payment['state'] !== 'paid') {
+                return $this->recordUnsettledPayment($orderTable, $paypalSubscriptionId, 'PENDING', $holdDetails, 'paypal_subscription_id');
+            }
+
+            // The sale is the refundable payment (the I- subscription id is not), so it goes on the
+            // ledger ahead of the claim, as the capture path does. Only a first cycle with nothing
+            // due has no sale id.
+            if ($payment['id'] !== '') {
+                $recorded = $this->recordSaleOnce($orderIdString, (int) $orderTable->j2commerce_order_id, $payment);
+
+                if ($recorded === false && $verifiedSale !== null) {
+                    return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_INVALID_REQUEST')];
+                }
+
+                // Not this order's sale, or not checked yet: the order stays held and a later notification settles it.
+                if ($recorded !== true) {
+                    return ($recorded === null ? ['transient' => true] : [])
+                        + $this->recordUnsettledPayment($orderTable, $paypalSubscriptionId, 'PENDING', $holdDetails, 'paypal_subscription_id');
+                }
+            }
+
+            // Placement on the same coupon or voucher is serialized from here until the order is
+            // stored, as the capture path does.
+            $placementLocks = RedemptionHelper::acquireLocks(RedemptionHelper::lockKeys($orderIdString));
+
+            if ($placementLocks === null) {
+                $placementLocks = [];
+                $this->log('finalizePayPalSubscriptionApproval: placement locks not available - order_id: ' . $orderIdString, Log::ERROR);
+
+                // PayPal has billed: the payment is held on the order and the sale webhook settles it.
+                return ['transient' => true]
+                    + $this->recordUnsettledPayment($orderTable, $paypalSubscriptionId, 'PENDING', $holdDetails, 'paypal_subscription_id');
+            }
+
+            // A coupon or voucher no longer available to this order keeps it unconfirmed. PayPal has
+            // billed by now, so the order is held for staff.
+            if (($refusal = RedemptionHelper::blocksRepayment($orderTable) ?? $this->blocksCheckoutPlacement($orderTable)) !== null) {
+                $this->log('finalizePayPalSubscriptionApproval: discount no longer redeemable - order_id: ' . $orderIdString . ': ' . $refusal, Log::ERROR);
+
+                // A sale id, when known, went on the ledger above, so no payment is passed.
+                return $this->holdSubscriptionPaymentForReview(
+                    $orderTable,
+                    $paypalSubscriptionId,
+                    $status,
+                    [],
+                    Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_SUBSCRIPTION_DISCOUNT_REVIEW', $paypalSubscriptionId)
+                );
             }
 
             $confirmedStateId = PayPalOrderStates::resolve($this->params, PayPalOrderStates::CONFIRMED);
@@ -2525,9 +2873,20 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
 
             if ($claim === null) {
                 // Where no paid status resolves, a settled order is still awaiting payment and lands here.
-                if ($orderTable->load($orderPk)) {
-                    PayPalOrderStates::recoverFollowUps($this->getDatabase(), $orderTable, $this->params);
+                if (!$orderTable->load($orderPk)) {
+                    return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), 'transient' => true];
                 }
+
+                // Another request owns the settlement. Until it has stored the order the outcome is open,
+                // so the buyer is told the payment is being verified and a notification is delivered again.
+                if (
+                    (float) ($orderTable->order_refund ?? 0) <= 0
+                    && PayPalOrderStates::isSettledOrSettling((string) ($orderTable->transaction_status ?? ''))
+                ) {
+                    return $this->settledElsewhere($orderTable, 'paypal_subscription_id', true);
+                }
+
+                PayPalOrderStates::recoverFollowUps($this->getDatabase(), $orderTable, $this->params);
 
                 return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_INVALID_REQUEST')];
             }
@@ -2571,7 +2930,8 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                     ];
                 }
 
-                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
+                // The claim was handed back, so another delivery can settle the order.
+                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), 'transient' => true];
             }
 
             try {
@@ -2613,7 +2973,109 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         } catch (\Throwable $e) {
             $this->log('finalizePayPalSubscriptionApproval exception: ' . $e->getMessage(), Log::ERROR);
 
-            return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
+            return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), 'transient' => true];
+        } finally {
+            RedemptionHelper::releaseLocks($placementLocks);
+        }
+    }
+
+    /**
+     * PayPal collected a payment this order cannot be confirmed on. The order stays awaiting payment
+     * with the payment held on it, so it cannot be paid a second time, and staff get the note.
+     *
+     * @param  array<string, mixed>  $payment  id, amount and currency of the sale, when it is not on the ledger yet.
+     * @return array{success: bool, review: bool, pending?: bool, error?: string}
+     */
+    private function holdSubscriptionPaymentForReview(object $orderTable, string $paypalSubscriptionId, string $status, array $payment, string $note): array
+    {
+        if ((string) ($payment['id'] ?? '') !== '') {
+            $recorded = $this->recordSaleOnce((string) $orderTable->order_id, (int) $orderTable->j2commerce_order_id, [
+                'id'       => (string) $payment['id'],
+                'amount'   => (float) ($payment['amount'] ?? 0),
+                'currency' => (string) ($payment['currency'] ?? ''),
+            ]);
+            $unrecorded = $recorded === null;
+
+            // Another order's sale is not put on this order.
+            if ($recorded === false) {
+                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_INVALID_REQUEST')];
+            }
+        }
+
+        // A sale that could not be recorded this time still holds the order; 'transient' asks for another delivery to record it.
+        $retry = empty($unrecorded) ? [] : ['transient' => true];
+
+        $held = $this->recordUnsettledPayment($orderTable, $paypalSubscriptionId, 'PENDING', [
+            'paypal_subscription_id' => $paypalSubscriptionId,
+            'subscription_status'    => $status,
+            'payment_under_review'   => true,
+        ], 'paypal_subscription_id');
+
+        PayPalOrderStates::addHistoryOnce($this->getDatabase(), $orderTable, $note);
+
+        return ['review' => true] + $retry + $held;
+    }
+
+    /**
+     * The first payment PayPal lists on a subscription, matched against what the order charges:
+     * 'paid' with the sale id, 'mismatch' when PayPal collected something else, 'none' when no
+     * completed sale is listed yet or the list was not answered.
+     *
+     * Only a listed sale taken after the order was created, and not already on another order, counts.
+     * The subscription's own totals carry no sale id, so they never place an order.
+     *
+     * @return array{state: string, id: string, amount: float, currency: string}
+     */
+    private function findFirstSubscriptionPayment(string $paypalSubscriptionId, float $expected, string $currency, int $checks, object $orderTable): array
+    {
+        $subs      = $this->getPayPalSubscriptions();
+        $orderPk   = (int) ($orderTable->j2commerce_order_id ?? 0);
+        $notBefore = (int) strtotime((string) ($orderTable->created_on ?? '') . ' UTC');
+        // Five minutes of clock difference between the store and PayPal is allowed.
+        $isLater = static fn (mixed $time): bool => $notBefore > 0
+            && \is_string($time)
+            && ($taken = strtotime($time)) !== false
+            && $taken >= $notBefore - 300;
+
+        for ($check = 1; ; $check++) {
+            $other = null;
+            $sales = $subs->listTransactions($paypalSubscriptionId, $notBefore);
+
+            foreach ($sales ?? [] as $sale) {
+                $saleId = (string) ($sale['id'] ?? '');
+
+                if (
+                    $saleId === ''
+                    || strtoupper((string) ($sale['status'] ?? '')) !== 'COMPLETED'
+                    || !$isLater($sale['time'] ?? null)
+                    || $this->isChargedToAnotherOrder($saleId, $orderPk)
+                ) {
+                    continue;
+                }
+
+                $found = [
+                    'id'       => $saleId,
+                    'amount'   => (float) ($sale['amount_with_breakdown']['gross_amount']['value'] ?? 0),
+                    'currency' => strtoupper((string) ($sale['amount_with_breakdown']['gross_amount']['currency_code'] ?? '')),
+                ];
+
+                if ($found['currency'] === $currency && PayPalCurrencyHelper::sameAmount($found['amount'], $expected, $currency)) {
+                    return ['state' => 'paid'] + $found;
+                }
+
+                $other ??= $found;
+            }
+
+            if ($other !== null) {
+                return ['state' => 'mismatch'] + $other;
+            }
+
+            // An unanswered lookup is not waited on: the sale notification settles the order.
+            if ($sales === null || $check >= $checks) {
+                return ['state' => 'none', 'id' => '', 'amount' => 0.0, 'currency' => $currency];
+            }
+
+            sleep(2);
         }
     }
 
@@ -3257,7 +3719,8 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                 $this->getPayPalClient(),
                 $webhookId,
                 $this->getDatabase(),
-                $this->capturePayPalOrder(...)
+                $this->capturePayPalOrder(...),
+                $this->finalizePayPalSubscriptionApproval(...)
             );
         }
 
@@ -3444,7 +3907,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        if (!Session::checkToken('request')) {
+        if ($app->getInput()->getMethod() !== 'POST' || !Session::checkToken('post')) {
             $event->setArgument('result', ['ok' => false, 'error' => 'Invalid token', 'status' => 403]);
             return;
         }

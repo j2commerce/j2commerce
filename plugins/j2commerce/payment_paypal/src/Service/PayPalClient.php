@@ -14,6 +14,8 @@ namespace J2Commerce\Plugin\J2Commerce\PaymentPaypal\Service;
 
 \defined('_JEXEC') or die;
 
+use Joomla\CMS\Cache\CacheControllerFactoryInterface;
+use Joomla\CMS\Cache\Controller\OutputController;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Log\Log;
 
@@ -253,32 +255,45 @@ final class PayPalClient
         return $result;
     }
 
+    /** One token shared by all requests. Lifetime is in minutes (9 hours); the stored expiry decides validity. */
+    private function tokenCache(): OutputController
+    {
+        return Factory::getContainer()->get(CacheControllerFactoryInterface::class)->createCacheController('output', [
+            'defaultgroup' => 'plg_j2commerce_payment_paypal',
+            'caching'      => true,
+            'lifetime'     => 540,
+        ]);
+    }
+
+    private function tokenCacheId(): string
+    {
+        return 'token.' . hash('sha256', ($this->sandbox ? 'sandbox' : 'live') . '|' . $this->clientId . '|' . $this->clientSecret);
+    }
+
     private function loadCachedToken(): void
     {
         try {
-            $session = Factory::getApplication()->getSession();
-            $cached  = $session->get('paypal_token', null, 'j2commerce');
+            $cached = $this->tokenCache()->get($this->tokenCacheId());
 
-            if ($cached && ($cached['expiry'] ?? 0) > time()) {
+            if (\is_array($cached) && \is_string($cached['token'] ?? null) && (int) ($cached['expiry'] ?? 0) > time()) {
                 $this->accessToken = $cached['token'];
-                $this->tokenExpiry = $cached['expiry'];
+                $this->tokenExpiry = (int) $cached['expiry'];
                 $this->_log('Using cached access token', 'DEBUG');
             }
         } catch (\Throwable) {
-            // Session not available, skip cache
+            // Without a cache the token is requested again.
         }
     }
 
     private function cacheToken(): void
     {
         try {
-            $session = Factory::getApplication()->getSession();
-            $session->set('paypal_token', [
+            $this->tokenCache()->store([
                 'token'  => $this->accessToken,
                 'expiry' => $this->tokenExpiry,
-            ], 'j2commerce');
+            ], $this->tokenCacheId());
         } catch (\Throwable) {
-            // Session not available, skip cache
+            // Without a cache the token is requested again.
         }
     }
 

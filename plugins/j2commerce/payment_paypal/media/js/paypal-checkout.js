@@ -105,6 +105,17 @@
         });
     };
 
+    // The order endpoints and the post-payment redirect must be URLs on this site.
+    const sameOriginUrl = (value) => {
+        try {
+            const url = new URL(String(value || ''), window.location.href);
+
+            return value && url.origin === window.location.origin && /^https?:$/.test(url.protocol) ? url.href : null;
+        } catch {
+            return null;
+        }
+    };
+
     const initializePayPalButtons = (container) => {
         if (!container || container.dataset.paypalInitialized === 'true' || buttonsRendered) {
             debugLog('Skipping init — already initialized');
@@ -121,8 +132,8 @@
         }
 
         const orderId = container.dataset.orderId;
-        const createOrderUrl = container.dataset.createOrderUrl;
-        const captureOrderUrl = container.dataset.captureOrderUrl;
+        const createOrderUrl = sameOriginUrl(container.dataset.createOrderUrl);
+        const captureOrderUrl = sameOriginUrl(container.dataset.captureOrderUrl);
         const csrfToken = container.dataset.csrfToken;
         const currency = container.dataset.currency || 'USD';
         const amount = container.dataset.amount;
@@ -149,6 +160,12 @@
                 processingContainer.classList.add('d-none');
             }
         };
+
+        if (!createOrderUrl || !captureOrderUrl) {
+            console.error('[PayPal] Checkout endpoints are missing or not on this site');
+            showError(Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_BUTTON_LOAD_FAILED'));
+            return;
+        }
 
         const showProcessing = () => {
             if (processingContainer) {
@@ -295,11 +312,22 @@
                             debugLog('onApprove (subscription): Finalize response:', { status: response.status, result });
 
                             if (!response.ok || !result.success) {
+                                // The first payment is still unconfirmed, so the buttons are hidden and only the message stays.
+                                if (result.pending) {
+                                    container.hidden = true;
+                                    showError(result.error);
+                                    // The buttons that held focus are gone, so focus moves to the message.
+                                    errorContainer?.setAttribute('tabindex', '-1');
+                                    errorContainer?.focus();
+                                    return;
+                                }
                                 throw new Error(result.error || Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_CONTACT_SUPPORT'));
                             }
 
-                            if (result.redirect) {
-                                window.location.href = result.redirect;
+                            const redirectUrl = sameOriginUrl(result.redirect);
+
+                            if (redirectUrl) {
+                                window.location.href = redirectUrl;
                             } else {
                                 showError(Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_REDIRECT_MISSING'));
                             }
@@ -395,9 +423,11 @@
                                 throw new Error(result.error || Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_CONTACT_SUPPORT'));
                             }
 
-                            if (result.redirect) {
-                                debugLog('onApprove: Redirecting to:', result.redirect);
-                                window.location.href = result.redirect;
+                            const redirectUrl = sameOriginUrl(result.redirect);
+
+                            if (redirectUrl) {
+                                debugLog('onApprove: Redirecting to:', redirectUrl);
+                                window.location.href = redirectUrl;
                             } else {
                                 showError(Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_REDIRECT_MISSING'));
                             }
