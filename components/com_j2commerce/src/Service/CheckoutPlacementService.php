@@ -189,7 +189,9 @@ final class CheckoutPlacementService
 
         $chargeAmount = CurrencyHelper::baseChargeAmount($chargeOrder);
 
-        if ($showPayment && $chargeAmount === 0.0) {
+        // A deposit plan that defers everything has nothing to pay now. An order whose own total is zero
+        // reaches this point with a payment step only because a plugin asked for one.
+        if ($showPayment && $chargeAmount === 0.0 && (float) ($chargeOrder->order_total ?? 0) > 0.0) {
             $showPayment  = false;
             $freeRedirect = Route::_('index.php?option=com_j2commerce&task=checkout.confirmPayment&' . Session::getFormToken() . '=1');
         }

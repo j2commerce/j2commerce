@@ -41,6 +41,7 @@ use Joomla\CMS\Log\Log;
 use Joomla\CMS\Plugin\CMSPlugin;
 use Joomla\CMS\Router\Route;
 use Joomla\CMS\Session\Session;
+use Joomla\CMS\Uri\Uri;
 use Joomla\Database\DatabaseAwareTrait;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Database\ParameterType;
@@ -102,6 +103,18 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
 
     /** PayPal event bodies are a few kilobytes; this leaves ample room. */
     private const MAX_WEBHOOK_BODY = 262144;
+
+    /** Marks a renewal sent on a legacy agreement, so a checkout charge on the same order waits for it. */
+    private const LEGACY_ROUTE = '__agreement__';
+
+    /** PayPal's verdicts on the payment itself. Only these end a charge whose first answer was lost. */
+    private const TERMINAL_REFUSALS = [
+        'INSTRUMENT_DECLINED',
+        'PAYMENT_SOURCE_DECLINED_BY_PROCESSOR',
+        'TRANSACTION_REFUSED',
+        'PAYER_ACTION_REQUIRED',
+        'AGREEMENT_ALREADY_CANCELLED',
+    ];
 
     public function __construct(
         DispatcherInterface $dispatcher,
@@ -349,7 +362,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
      *
      * @param array<string, mixed> $keys
      */
-    private function bindPayPalReference(object $orderTable, array $keys): bool
+    private function bindPayPalReference(object $orderTable, array $keys, string $forVault = '', ?int $ifAttempt = null): bool
     {
         $awaiting = PayPalOrderStates::awaitingStateIds($this->params);
 
@@ -369,8 +382,42 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                 ->where($db->quoteName('j2commerce_order_id') . ' = :pk')
                 ->bind(':pk', $orderPk, ParameterType::INTEGER)
         )->loadResult();
+        $held    = PayPalOrderStates::details($current);
+
+        // A charge another request sent on a different saved method has no answer yet: this one must
+        // not start. The write below only lands on the details read here, so the two cannot both pass.
+        if (
+            $forVault !== ''
+            && (string) ($held['vault_charge_open'] ?? '') === (string) $orderTable->order_id
+            && !\in_array((string) ($held['paypal_vault_id'] ?? ''), ['', $forVault], true)
+        ) {
+            return false;
+        }
+
+        // A renewal sent on a legacy agreement has no answer yet.
+        if ($forVault !== '' && $forVault !== self::LEGACY_ROUTE && (string) ($held['legacy_charge_open'] ?? '') === (string) $orderTable->order_id) {
+            return false;
+        }
+
+        // A write that ends an attempt lands only on the attempt it answers: another request may have
+        // closed that one and opened the next since this request was sent.
+        if (
+            $ifAttempt !== null
+            && ((string) ($held['vault_charge_open'] ?? '') !== (string) $orderTable->order_id || (int) ($held['vault_attempt'] ?? 0) !== $ifAttempt)
+        ) {
+            return false;
+        }
+
+        // PayPal orders the store has seen refused: a late notice for one must not be taken for the next attempt.
+        if (isset($keys['vault_refused'])) {
+            $keys['vault_refused'] = \array_slice(array_values(array_unique(array_filter(array_merge(
+                (array) ($held['vault_refused'] ?? []),
+                (array) $keys['vault_refused']
+            )))), -5);
+        }
+
         $details = json_encode(array_merge(
-            PayPalOrderStates::details($current),
+            $held,
             $keys,
             ['created_at' => date('Y-m-d H:i:s')]
         ));
@@ -407,22 +454,23 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
     public static function getSubscribedEvents(): array
     {
         return [
-            'onJ2CommerceAcceptSubscriptionPayment' => 'onAcceptSubscriptionPayment',
-            'onJ2CommerceCalculateFees'             => 'onCalculateFees',
-            'onJ2CommerceGetPaymentOptions'         => 'onGetPaymentOptions',
-            'onJ2CommerceGetPaymentPlugins'         => 'onGetPaymentPlugins',
-            'onJ2CommercePrePayment'                => 'onPrePayment',
-            'onJ2CommercePostPayment'               => 'onPostPayment',
-            'onJ2CommerceAfterPayment'              => ['onAfterPayment', -100],
-            'onJ2CommerceRefundPayment'             => 'onRefundPayment',
-            'onJ2CommerceAfterSubscriptionCanceled' => 'onAfterSubscriptionCanceled',
-            'onJ2CommerceProcessRenewalPayment'     => 'onProcessRenewalPayment',
-            'onJ2CommercePaymentCreateOrder'        => 'onPaymentCreateOrder',
-            'onJ2CommercePaymentCaptureOrder'       => 'onPaymentCaptureOrder',
-            'onJ2CommerceCheckoutStart'             => 'onCheckoutStart',
-            'onJ2CommerceGetQuickIcons'             => 'onGetQuickIcons',
-            'onJ2CommerceGetDashboardMessages'      => 'onGetDashboardMessages',
-            'onAjaxPayment_paypal'                  => 'onAjaxHandler',
+            'onJ2CommerceAcceptSubscriptionPayment'          => 'onAcceptSubscriptionPayment',
+            'onJ2CommerceAcceptSubscriptionPaymentWithTrial' => 'onAcceptSubscriptionPayment',
+            'onJ2CommerceCalculateFees'                      => 'onCalculateFees',
+            'onJ2CommerceGetPaymentOptions'                  => 'onGetPaymentOptions',
+            'onJ2CommerceGetPaymentPlugins'                  => 'onGetPaymentPlugins',
+            'onJ2CommercePrePayment'                         => 'onPrePayment',
+            'onJ2CommercePostPayment'                        => 'onPostPayment',
+            'onJ2CommerceAfterPayment'                       => ['onAfterPayment', -100],
+            'onJ2CommerceRefundPayment'                      => 'onRefundPayment',
+            'onJ2CommerceAfterSubscriptionCanceled'          => 'onAfterSubscriptionCanceled',
+            'onJ2CommerceProcessRenewalPayment'              => 'onProcessRenewalPayment',
+            'onJ2CommercePaymentCreateOrder'                 => 'onPaymentCreateOrder',
+            'onJ2CommercePaymentCaptureOrder'                => 'onPaymentCaptureOrder',
+            'onJ2CommerceCheckoutStart'                      => 'onCheckoutStart',
+            'onJ2CommerceGetQuickIcons'                      => 'onGetQuickIcons',
+            'onJ2CommerceGetDashboardMessages'               => 'onGetDashboardMessages',
+            'onAjaxPayment_paypal'                           => 'onAjaxHandler',
         ];
     }
 
@@ -439,7 +487,74 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        $event->setArgument('result', true);
+        // Still listed in the administrator, so saving the app's settings does not drop PayPal.
+        $event->setArgument('result', !(Factory::getApplication()->isClient('site') && $this->vaultRefused()));
+    }
+
+    /**
+     * Remembered for a day when PayPal refuses to save a payment method for this account: PayPal then
+     * stops answering as a subscription method on the storefront, and the dashboard says so. A working
+     * request or the settings check clears it.
+     */
+    private function vaultRefused(?bool $set = null): bool
+    {
+        try {
+            $db       = $this->getDatabase();
+            $sandbox  = (int) $this->params->get('sandbox', 0) === 1;
+            $account  = ($sandbox ? 'sandbox|' : 'live|') . $this->params->get($sandbox ? 'sandbox_client_id' : 'client_id', '');
+            $metakey  = 'vault_refused.' . substr(hash('sha256', $account), 0, 32);
+            $resource = 'plugin';
+            $ownerId  = 0;
+            $where    = fn ($query) => $query
+                ->where($db->quoteName('owner_id') . ' = :owner')
+                ->where($db->quoteName('owner_resource') . ' = :res')
+                ->where($db->quoteName('namespace') . ' = :ns')
+                ->where($db->quoteName('metakey') . ' = :metakey')
+                ->bind(':owner', $ownerId, ParameterType::INTEGER)
+                ->bind(':res', $resource)
+                ->bind(':ns', $this->_name)
+                ->bind(':metakey', $metakey);
+
+            if ($set === null) {
+                $since = (int) $db->setQuery(
+                    $where($db->getQuery(true)->select($db->quoteName('metavalue'))->from($db->quoteName('#__j2commerce_metafields')))
+                )->loadResult();
+
+                return $since > time() - 86400;
+            }
+
+            $db->setQuery($where($db->getQuery(true)->delete($db->quoteName('#__j2commerce_metafields'))))->execute();
+
+            if ($set) {
+                $since = (string) time();
+                $now   = date('Y-m-d H:i:s');
+                $type  = 'string';
+                $empty = '';
+
+                $db->setQuery(
+                    $db->getQuery(true)
+                        ->insert($db->quoteName('#__j2commerce_metafields'))
+                        ->columns($db->quoteName(['metakey', 'namespace', 'scope', 'metavalue', 'valuetype', 'description', 'owner_id', 'owner_resource', 'created_at', 'updated_at']))
+                        ->values(':metakey, :ns, :scope, :val, :vtype, :desc, :owner, :res, :now1, :now2')
+                        ->bind(':metakey', $metakey)
+                        ->bind(':ns', $this->_name)
+                        ->bind(':scope', $empty)
+                        ->bind(':val', $since)
+                        ->bind(':vtype', $type)
+                        ->bind(':desc', $empty)
+                        ->bind(':owner', $ownerId, ParameterType::INTEGER)
+                        ->bind(':res', $resource)
+                        ->bind(':now1', $now)
+                        ->bind(':now2', $now)
+                )->execute();
+            }
+
+            return $set;
+        } catch (\Throwable $e) {
+            $this->log('vaultRefused: ' . $e->getMessage(), Log::ERROR);
+
+            return false;
+        }
     }
 
     public function onCalculateFees(Event $event): void
@@ -857,11 +972,30 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             return;
         }
 
+        $vaultId     = $this->loadVaultId($subscriptionId);
         $legacyBaid  = $this->loadLegacyBillingAgreementId($subscriptionId);
         $paypalSubId = $this->loadPayPalSubscriptionId($subscriptionId);
 
+        // A plan whose cancel PayPal never confirmed may still bill: it is cancelled with the subscription.
+        if ($paypalSubId === '') {
+            $paypalSubId = $this->loadPayPalSubscriptionId($subscriptionId, 'paypal_subscription_id_retired');
+        }
+
+        // The store stops charging; the saved method stays at PayPal, so the customer can subscribe again.
+        // A subscription that still has a plan at PayPal goes on to have that plan cancelled.
+        if ($vaultId !== '' && $paypalSubId === '') {
+            $event->setArgument('result', ['status' => 'subscription_cancellation_registered', 'paypal_remote' => 'vault-kept']);
+            return;
+        }
+
         if ($legacyBaid !== '') {
-            $event->setArgument('result', $this->cancelNvpBaid($subscriptionId, $legacyBaid, $reason));
+            $result = $this->cancelNvpBaid($subscriptionId, $legacyBaid, $reason);
+
+            if ($paypalSubId !== '') {
+                $result['paypal_plan'] = $this->cancelModernSubscription($subscriptionId, $paypalSubId, $reason);
+            }
+
+            $event->setArgument('result', $result);
             return;
         }
 
@@ -1013,15 +1147,35 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        $userId = (int) ($order->user_id ?? 0);
-
-        if ($userId <= 0) {
-            return;
-        }
-
+        $userId  = (int) ($order->user_id ?? 0);
         $details = json_decode((string) ($order->transaction_details ?? ''), true);
 
         if (!\is_array($details)) {
+            return;
+        }
+
+        $vaultId = trim((string) ($details['paypal_vault_id'] ?? ''));
+
+        // Before the account check: a guest's subscription is stored with user id 0 and still renews.
+        if ($vaultId !== '') {
+            $renewalOf = (int) ($order->subscription_id ?? 0);
+            $linked    = false;
+
+            try {
+                $this->linkMetakeyToOrder((string) $order->order_id, $userId, 'paypal_vault_id', $vaultId, $renewalOf);
+                $linked = $renewalOf > 0 && $this->loadVaultId($renewalOf) !== '';
+            } catch (\Throwable $e) {
+                $this->log('onAfterPayment saved-method link exception for order ' . $order->order_id . ': ' . $e->getMessage(), Log::ERROR);
+            }
+
+            // Every path that settles a renewal order ends here, so this is where a plan the
+            // subscription still has at PayPal is cancelled, once the saved method is its own.
+            $linked && $this->retirePlan($renewalOf, (string) $order->order_id);
+
+            return;
+        }
+
+        if ($userId <= 0) {
             return;
         }
 
@@ -1049,21 +1203,23 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         }
     }
 
-    /**
-     * Generic metakey writer used by the NVP path to stamp billing_agreement_id
-     * onto every local sub matching this order. Mirrors linkPayPalSubscriptionToOrder
-     * but with the metakey/metavalue passed in.
-     */
-    private function linkMetakeyToOrder(string $orderIdString, int $userId, string $metakey, string $metavalue): void
+    /** Writes a credential metakey onto the order's local subscriptions, or onto the one subscription named. */
+    private function linkMetakeyToOrder(string $orderIdString, int $userId, string $metakey, string $metavalue, int $subscriptionId = 0): void
     {
         $db    = $this->getDatabase();
         $query = $db->getQuery(true)
             ->select($db->quoteName('id'))
             ->from($db->quoteName('#__j2commerce_subscriptions'))
-            ->where($db->quoteName('order_id') . ' = :oid')
             ->where($db->quoteName('user_id') . ' = :uid')
-            ->bind(':oid', $orderIdString)
             ->bind(':uid', $userId, ParameterType::INTEGER);
+
+        // A renewal order paid at checkout belongs to the subscription it names, not to one created from it.
+        if ($subscriptionId > 0) {
+            $query->where($db->quoteName('id') . ' = :subid')->bind(':subid', $subscriptionId, ParameterType::INTEGER);
+        } else {
+            $query->where($db->quoteName('order_id') . ' = :oid')->bind(':oid', $orderIdString);
+        }
+
         $db->setQuery($query);
         $localSubs = $db->loadColumn();
 
@@ -1126,12 +1282,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             }
         }
 
-        $this->log(\sprintf(
-            'linkMetakeyToOrder: wrote %s=%s on %d local sub(s)',
-            $metakey,
-            $metavalue,
-            \count($localSubs)
-        ));
+        $this->log(\sprintf('linkMetakeyToOrder: wrote %s on %d local sub(s)', $metakey, \count($localSubs)));
     }
 
     /**
@@ -1409,19 +1560,34 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         $result      = $event->getArgument('result', []);
         $localSubId  = (int) ($subscription->id ?? 0);
 
-        // Path C hybrid — branch on which metakey the sub has:
-        //  1. billing_agreement_id (legacy J2Store NVP)         → DoReferenceTransaction
-        //  2. paypal_subscription_id (modern Subscriptions API) → /v1/billing/subscriptions/{id}/capture
-        //  3. neither                                           → fail with clear error
+        // Branch on which metakey the sub has:
+        //  1. paypal_vault_id (saved payment method)            → order charged on the saved method
+        //  2. billing_agreement_id (legacy J2Store NVP)         → DoReferenceTransaction
+        //  3. paypal_subscription_id (PayPal-side plan)         → /v1/billing/subscriptions/{id}/capture
+        //  4. none                                              → fail with clear error
+        $vaultId     = $this->loadVaultId($localSubId);
         $legacyBaid  = $this->loadLegacyBillingAgreementId($localSubId);
         $paypalSubId = $this->loadPayPalSubscriptionId($localSubId);
 
-        if ($legacyBaid !== '') {
+        // A charge the buyer started on this order with a saved method has no answer yet: no other
+        // route may bill the order until it has one.
+        $openOn = $this->openVaultChargeOn((string) ($order->order_id ?? ''));
+
+        // A saved payment method is charged for the store's own renewal order, whatever else the subscription carries.
+        if ($openOn !== null && ($vaultId === '' || $openOn !== $vaultId)) {
+            $this->log('Renewal held: order ' . ($order->order_id ?? '') . ' has an unanswered saved-method charge', Log::WARNING);
+            [$status, $error, $extra] = ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
+        } elseif ($vaultId !== '' && !$this->retirePlan($localSubId, (string) ($order->order_id ?? ''), (string) ($order->created_on ?? ''))) {
+            // The plan may still bill this cycle at PayPal, so the saved method is not charged as well.
+            [$status, $error, $extra] = ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
+        } elseif ($vaultId !== '') {
+            [$status, $error, $extra] = $this->renewLegacyBaid($vaultId, $subscription, $order, true);
+        } elseif ($legacyBaid !== '') {
             [$status, $error, $extra] = $this->renewLegacyBaid($legacyBaid, $subscription, $order);
         } elseif ($paypalSubId !== '') {
             [$status, $error, $extra] = $this->renewViaModernSubscriptionsApi($paypalSubId, $subscription, $order);
         } else {
-            $error    = 'No PayPal payment credential stored — neither billing_agreement_id (legacy NVP) nor paypal_subscription_id (modern REST) metakey exists for this subscription.';
+            $error    = 'No PayPal payment credential stored — no paypal_vault_id, billing_agreement_id (legacy NVP) or paypal_subscription_id metakey exists for this subscription.';
             $result[] = ['success' => false, 'error' => $error];
             $event->setArgument('result', $result);
             $this->dispatchRenewalOutcome('onJ2CommerceFailedRenewalPayment', $subscription, $order, null, $error);
@@ -1611,7 +1777,38 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
      *
      * @return  array{0: string, 1: ?string, 2: array<string, mixed>}  [status, error, extra]
      */
-    private function renewLegacyBaid(string $baid, object $subscription, object $order): array
+    private function renewLegacyBaid(string $baid, object $subscription, object $order, bool $vault = false): array
+    {
+        return $this->renewOnStoredMethod($baid, $subscription, $order, $vault);
+    }
+
+    /** The saved method an unanswered charge on this order was sent to; null when none is open. */
+    private function openVaultChargeOn(string $orderIdString): ?string
+    {
+        if ($orderIdString === '') {
+            return null;
+        }
+
+        try {
+            $db      = $this->getDatabase();
+            $details = PayPalOrderStates::details((string) $db->setQuery(
+                $db->getQuery(true)
+                    ->select($db->quoteName('transaction_details'))
+                    ->from($db->quoteName('#__j2commerce_orders'))
+                    ->where($db->quoteName('order_id') . ' = :orderId')
+                    ->bind(':orderId', $orderIdString)
+            )->loadResult());
+        } catch (\Throwable $e) {
+            $this->log('Open charge check failed for order ' . $orderIdString . ': ' . $e->getMessage(), Log::ERROR);
+
+            return '';
+        }
+
+        return (string) ($details['vault_charge_open'] ?? '') === $orderIdString ? (string) ($details['paypal_vault_id'] ?? '') : null;
+    }
+
+    /** @return array{0: string, 1: ?string, 2: array<string, mixed>} */
+    private function renewOnStoredMethod(string $baid, object $subscription, object $order, bool $vault): array
     {
         $orderIdString = (string) ($order->order_id ?? '');
 
@@ -1619,7 +1816,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         try {
             $db    = $this->getDatabase();
             $query = $db->getQuery(true)
-                ->select($db->quoteName(['j2commerce_order_id', 'transaction_id', 'transaction_status', 'order_state_id']))
+                ->select($db->quoteName(['j2commerce_order_id', 'transaction_id', 'transaction_status', 'order_state_id', 'transaction_details', 'order_params']))
                 ->from($db->quoteName('#__j2commerce_orders'))
                 ->where($db->quoteName('order_id') . ' = :orderId')
                 ->bind(':orderId', $orderIdString)
@@ -1636,12 +1833,19 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             $txStatus  = strtoupper((string) $row->transaction_status);
 
             if (($confirmed > 0 && (int) $row->order_state_id === $confirmed) || \in_array($txStatus, ['COMPLETED', 'PENDING'], true)) {
-                return ['success', null, ['transaction_id' => (string) $row->transaction_id] + ($txStatus === 'PENDING' ? ['pending' => true] : [])];
+                // Whoever settled the order ran AfterPayment; its stamp on the order says the period was added.
+                $counted = $txStatus !== 'PENDING'
+                    && (new \Joomla\Registry\Registry((string) ($row->order_params ?? '')))->get('renewal_advanced', false) === true;
+
+                return ['success', null, ['transaction_id' => (string) $row->transaction_id]
+                    + ($txStatus === 'PENDING' ? ['pending' => true] : [])
+                    + ($counted ? ['schedule_advanced' => true] : [])];
             }
         }
 
         // The ledger is written before the order is stored, so a failed store leaves an empty transaction_id but a charge row.
-        if ($row !== null && (int) $row->j2commerce_order_id > 0) {
+        // A payment PayPal denied left its row too: that one is no payment.
+        if ($row !== null && (int) $row->j2commerce_order_id > 0 && strtoupper((string) $row->transaction_status) !== 'DENIED') {
             try {
                 foreach (OrderTransactionHelper::getCharges((int) $row->j2commerce_order_id) as $charge) {
                     if ($charge->type === 'DEBIT' && (string) $charge->gateway_txn_id !== '') {
@@ -1655,9 +1859,82 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             }
         }
 
-        $outcome = $this->renewViaOrdersApi($baid, $order);
+        // A charge the buyer made on this order with another saved method has no answer yet. A second
+        // method would be a second request to PayPal, so the renewal waits for that one to settle.
+        $held = $row !== null ? PayPalOrderStates::details((string) ($row->transaction_details ?? '')) : [];
 
-        return $outcome ?? $this->renewViaNvpReference($baid, $subscription, $order);
+        if (
+            $vault
+            && (string) ($held['vault_charge_open'] ?? '') === $orderIdString
+            && !\in_array((string) ($held['paypal_vault_id'] ?? ''), ['', $baid], true)
+        ) {
+            $this->log('Renewal held: order ' . $orderIdString . ' has an unanswered charge on another saved method', Log::WARNING);
+
+            return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
+        }
+
+        // The agreement route marks the order before it sends, in one write with the check for a
+        // checkout charge, so the two cannot both start.
+        $marked = (object) ['j2commerce_order_id' => (int) ($row->j2commerce_order_id ?? 0), 'order_id' => $orderIdString];
+        // An earlier agreement request for this order was never answered.
+        $unanswered = !$vault && (string) ($held['legacy_charge_open'] ?? '') === $orderIdString;
+
+        // An order a checkout can still pay is not charged without the mark; one try is repeated,
+        // since the write only lands on details nobody changed meanwhile.
+        if (
+            !$vault
+            && $row !== null
+            && !$this->bindPayPalReference($marked, ['legacy_charge_open' => $orderIdString], self::LEGACY_ROUTE)
+            && !$this->bindPayPalReference($marked, ['legacy_charge_open' => $orderIdString], self::LEGACY_ROUTE)
+            && \in_array((int) $row->order_state_id, array_map('intval', PayPalOrderStates::awaitingStateIds($this->params)), true)
+        ) {
+            $this->log('Renewal held: order ' . $orderIdString . ' could not be marked for its charge', Log::WARNING);
+
+            return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
+        }
+
+        $outcome = $this->renewViaOrdersApi($baid, $order, $vault, $unanswered);
+
+        // A saved payment method has no NVP route.
+        if ($vault) {
+            return $outcome ?? ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
+        }
+
+        // The second route is a second request to PayPal: it is not taken while the first has no answer.
+        $outcome ??= $unanswered
+            ? ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []]
+            : $this->renewViaNvpReference($baid, $subscription, $order);
+
+        // Only an answered request frees the order: an unanswered one may have moved money.
+        if ($row !== null && ($outcome[0] ?? '') !== 'no_response') {
+            $this->bindPayPalReference($marked, ['legacy_charge_open' => ''], self::LEGACY_ROUTE);
+        }
+
+        return $outcome;
+    }
+
+    /** Whether the request that stored a renewal payment has also added its period. Waits a moment for it to finish. */
+    private function renewalCounted(string $orderIdString): bool
+    {
+        $db = $this->getDatabase();
+
+        for ($try = 0; $try < 6; $try++) {
+            $params = (string) $db->setQuery(
+                $db->getQuery(true)
+                    ->select($db->quoteName('order_params'))
+                    ->from($db->quoteName('#__j2commerce_orders'))
+                    ->where($db->quoteName('order_id') . ' = :orderId')
+                    ->bind(':orderId', $orderIdString)
+            )->loadResult();
+
+            if ((new \Joomla\Registry\Registry($params))->get('renewal_advanced', false) === true) {
+                return true;
+            }
+
+            usleep(500000);
+        }
+
+        return false;
     }
 
     /** A paid amount or currency that differs from what was sent is logged and noted on the order; the money moved, so the order is still finalized. */
@@ -1692,7 +1969,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
     /**
      * @return  array{0: string, 1: ?string, 2: array<string, mixed>}|null  null = let NVP try instead
      */
-    private function renewViaOrdersApi(string $baid, object $order): ?array
+    private function renewViaOrdersApi(string $baid, object $order, bool $vault = false, bool $unanswered = false): ?array
     {
         $sandbox = (bool) (int) $this->params->get('sandbox', 0);
         $keys    = $sandbox ? ['sandbox_client_id', 'sandbox_client_secret'] : ['client_id', 'client_secret'];
@@ -1701,7 +1978,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             return null;
         }
 
-        $nvpAvailable = $this->getPayPalNvp()->isConfigured();
+        $nvpAvailable = !$vault && $this->getPayPalNvp()->isConfigured();
 
         try {
             $orderTable = Factory::getApplication()
@@ -1732,10 +2009,43 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             return null;
         }
 
+        // A renewal order starts as a copy of another order's details. Its own references are written
+        // before the charge, so a capture whose answer is lost can still be matched to this order.
+        // The attempt number is the order's own too: the buyer's checkout repeats this request with it.
+        $stored  = PayPalOrderStates::details((string) ($orderTable->transaction_details ?? ''));
+        $attempt = (int) ($stored['vault_attempt'] ?? 0);
+        // A charge the buyer's checkout left unanswered is repeated exactly as it was sent.
+        $wasOpen = $vault && (string) ($stored['vault_charge_open'] ?? '') === $orderIdString;
+        $byBuyer = $wasOpen && (string) ($stored['vault_charge_by'] ?? '') === 'buyer';
+
+        if ($vault && !$this->bindPayPalReference($orderTable, [
+            'paypal_order_id'   => '',
+            'capture_id'        => '',
+            'paypal_vault_id'   => $baid,
+            'vault_charge_open' => $orderIdString,
+            'vault_charge_by'   => $byBuyer ? 'buyer' : 'store',
+        ] + ($wasOpen ? [] : ['vault_opened_at' => time()]), $baid)) {
+            $this->log('Orders API renewal not attempted: order ' . $orderIdString . ' could not be marked', Log::ERROR);
+
+            return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
+        }
+
+        // The number the order holds once it is marked: an attempt may have been closed since it was read.
+        // A mark that is no longer this request's belongs to a newer attempt: nothing is sent.
+        $attempt = $vault ? $this->storedAttempt($orderTable, $baid) : $attempt;
+
+        if ($attempt === null) {
+            $this->log('Orders API renewal not attempted: order ' . $orderIdString . ' was marked by another request', Log::ERROR);
+
+            return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
+        }
+
         try {
-            $result = $this->getPayPalOrders()->chargeBillingAgreement($baid, $payload);
+            $result = $vault
+                ? $this->getPayPalOrders()->chargeVaultToken($baid, $payload, $byBuyer, $attempt)
+                : $this->getPayPalOrders()->chargeBillingAgreement($baid, $payload);
         } catch (\Throwable $e) {
-            $this->log('Orders API BAID renewal exception: ' . $e->getMessage(), Log::ERROR);
+            $this->log('Orders API renewal exception: ' . $e->getMessage(), Log::ERROR);
 
             return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
         }
@@ -1751,13 +2061,18 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             $capStat = (string) ($capture['status'] ?? '');
 
             if ($capId === '') {
-                $this->log('Orders API BAID renewal: no capture in response, order ' . $orderIdString . ' debug_id ' . $debugId, Log::ERROR);
+                $this->log('Orders API renewal: no capture in response, order ' . $orderIdString . ' debug_id ' . $debugId, Log::ERROR);
 
                 return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
             }
 
             if (\in_array($capStat, ['DECLINED', 'FAILED'], true)) {
-                $this->log('Orders API BAID renewal capture ' . $capStat . ', order ' . $orderIdString . ' capture ' . $capId, Log::ERROR);
+                $this->log('Orders API renewal capture ' . $capStat . ', order ' . $orderIdString . ' capture ' . $capId, Log::ERROR);
+                $vault && $this->bindPayPalReference($orderTable, [
+                    'vault_charge_open' => '',
+                    'vault_attempt'     => $attempt + 1,
+                    'vault_refused'     => [(string) ($body['id'] ?? '')],
+                ], '', $attempt);
 
                 return ['failed', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
             }
@@ -1789,7 +2104,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                 );
 
                 if (empty($held['pending']) && empty($held['success'])) {
-                    $this->log('Orders API BAID renewal capture ' . $capId . ' (' . $capStat . ') could not be held on order ' . $orderIdString, Log::ERROR);
+                    $this->log('Orders API renewal capture ' . $capId . ' (' . $capStat . ') could not be held on order ' . $orderIdString, Log::ERROR);
                     PayPalOrderStates::addHistoryOnce(
                         $this->getDatabase(),
                         $orderTable,
@@ -1797,26 +2112,46 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                     );
                 }
 
+                // The capture notice settled the order while this request ran: it adds the period.
+                if (!empty($held['success'])) {
+                    return $this->renewalCounted($orderIdString)
+                        ? ['success', null, ['transaction_id' => $capId, 'gateway_response' => $summary, 'schedule_advanced' => true]]
+                        : ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), ['transaction_id' => $capId, 'gateway_response' => $summary]];
+                }
+
                 return ['success', null, ['pending' => true, 'transaction_id' => $capId, 'gateway_response' => $summary]];
             }
 
-            $this->finalizeRenewalOrder(
+            $advanced = false;
+
+            // PayPal has the money but the order does not show it: a person has to look, and no period is added.
+            if (!$this->finalizeRenewalOrder(
                 $order,
                 $capId,
                 $capAmount,
                 $capCurrency,
                 ['paypal_order_id' => $body['id'] ?? null, 'pending_reason' => $pendingReason ?: null],
-                'renewal_orders_api',
-                'Orders API BAID capture'
-            );
+                $vault ? 'renewal_vault' : 'renewal_orders_api',
+                $vault ? 'Orders API saved payment method capture' : 'Orders API BAID capture',
+                $advanced
+            )) {
+                return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), ['transaction_id' => $capId, 'gateway_response' => $summary]];
+            }
 
-            return ['success', null, ['transaction_id' => $capId, 'gateway_response' => $summary]];
+            return ['success', null, ['transaction_id' => $capId, 'gateway_response' => $summary] + ($advanced ? ['schedule_advanced' => true] : [])];
         }
 
-        $this->log('Orders API BAID renewal HTTP ' . $status . ' issue ' . $issue . ' debug_id ' . $debugId . ' order ' . $orderIdString, Log::ERROR);
+        $this->log('Orders API renewal HTTP ' . $status . ' issue ' . $issue . ' debug_id ' . $debugId . ' order ' . $orderIdString, Log::ERROR);
+
+        // A refusal that followed a server error on the same request says nothing about the first try.
+        if (!empty($result['uncertain'])) {
+            return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
+        }
 
         if ($issue === 'AGREEMENT_ALREADY_CANCELLED') {
-            return ['failed', 'PayPal billing agreement ' . $baid . ' was cancelled.', ['agreement_canceled' => true]];
+            $vault && $this->bindPayPalReference($orderTable, ['vault_charge_open' => '', 'vault_attempt' => $attempt + 1], '', $attempt);
+
+            return ['failed', $vault ? 'The saved PayPal payment method was cancelled.' : 'PayPal billing agreement ' . $baid . ' was cancelled.', ['agreement_canceled' => true]];
         }
 
         if ($issue === 'DUPLICATE_INVOICE_ID') {
@@ -1830,15 +2165,30 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
         }
 
-        // 0 / 3xx / 409 / 429 / 5xx and an in-flight duplicate request: PayPal may have charged, so NVP must not be tried.
-        if ($status < 400 || $status === 409 || $status === 429 || $status >= 500 || str_contains($issue, 'PREVIOUS_REQUEST') || str_contains($issue, 'IN_PROGRESS')) {
+        // 0 / 3xx / 409 / 429 / 5xx, an in-flight duplicate request, and a refusal that followed a
+        // server error on the same request: PayPal may have charged, so NVP must not be tried.
+        if ($status < 400 || $status === 409 || $status === 429 || $status >= 500 || !empty($result['uncertain']) || $issue === 'ORDER_ALREADY_CAPTURED' || str_contains($issue, 'PREVIOUS_REQUEST') || str_contains($issue, 'IN_PROGRESS')) {
             return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
         }
+
+        // A repeat of an unanswered charge is closed only by PayPal's verdict on the payment itself:
+        // an error about the request (401, 403, a validation error) says nothing about the first one.
+        // The same holds for an agreement request that was never answered.
+        if (($wasOpen || $unanswered) && !\in_array($issue, self::TERMINAL_REFUSALS, true)) {
+            return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), []];
+        }
+
+        // PayPal refused: nothing is outstanding on this order, and the next try is a new request.
+        $vault && $this->bindPayPalReference($orderTable, ['vault_charge_open' => '', 'vault_attempt' => $attempt + 1], '', $attempt);
 
         $declined = ['INSTRUMENT_DECLINED', 'PAYMENT_SOURCE_DECLINED_BY_PROCESSOR', 'TRANSACTION_REFUSED', 'PAYER_ACTION_REQUIRED'];
 
         if (\in_array($issue, $declined, true)) {
             return ['failed', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), ['gateway_response' => ['issue' => $issue, 'debug_id' => $debugId ?: null]]];
+        }
+
+        if ($vault) {
+            return ['failed', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), ['gateway_response' => ['issue' => $issue ?: 'HTTP ' . $status, 'debug_id' => $debugId ?: null]]];
         }
 
         // Any other rejection happened before a charge could exist, so NVP may try.
@@ -1943,8 +2293,10 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
     }
 
     /** @param array<string, mixed> $details */
-    private function finalizeRenewalOrder(object $order, string $transactionId, float $amount, string $currency, array $details, string $type, string $label): bool
+    private function finalizeRenewalOrder(object $order, string $transactionId, float $amount, string $currency, array $details, string $type, string $label, bool &$advanced = false): bool
     {
+        $advanced = false;
+
         try {
             $orderTable = Factory::getApplication()
                 ->bootComponent('com_j2commerce')
@@ -1978,21 +2330,114 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                 return false;
             }
 
-            $orderTable->transaction_id      = $transactionId;
-            $orderTable->transaction_status  = 'Completed';
-            $orderTable->orderpayment_type   = $this->_name;
+            // The capture notice has stored this same payment already. The order is not written a
+            // second time. Whoever stored it runs AfterPayment, which adds the period to the schedule.
+            if ($settled && $settledBy === $transactionId) {
+                return $advanced = $this->storedPaymentCounted($orderTable, $transactionId);
+            }
 
-            $this->applyConfirmedState($orderTable, PayPalOrderStates::resolve($this->params, PayPalOrderStates::CONFIRMED));
+            $db      = $this->getDatabase();
+            $orderPk = (int) $orderTable->j2commerce_order_id;
+            $prior   = (string) ($orderTable->transaction_status ?? '');
+            $write   = function () use ($orderTable, $orderPk, $transactionId, $details, $type): bool {
+                if (!$orderTable->load($orderPk)) {
+                    return false;
+                }
 
-            $orderTable->transaction_details = json_encode(['transaction_id' => $transactionId] + $details + [
-                'type'         => $type,
-                'completed_at' => date('Y-m-d H:i:s'),
-            ]);
+                $orderTable->transaction_id     = $transactionId;
+                $orderTable->transaction_status = 'Completed';
+                $orderTable->orderpayment_type  = $this->_name;
 
-            if (!TableSaveHelper::store($orderTable, 'paypal.' . $type)) {
-                $this->log('finalizeRenewalOrder: order ' . $orderTable->order_id . ' not stored after payment ' . $transactionId, Log::ERROR);
+                $this->applyConfirmedState($orderTable, PayPalOrderStates::resolve($this->params, PayPalOrderStates::CONFIRMED));
 
-                return false;
+                $orderTable->transaction_details = json_encode(['transaction_id' => $transactionId] + $details + [
+                    'type'         => $type,
+                    'completed_at' => date('Y-m-d H:i:s'),
+                ]);
+
+                return TableSaveHelper::store($orderTable, 'paypal.' . $type);
+            };
+
+            // The capture notice may settle this order at the same moment. One of the two owns the
+            // settlement, so the order is written once and one period is added to the schedule.
+            $claim = PayPalOrderStates::claimSettlement($db, $orderPk, $this->params);
+
+            if ($claim !== null) {
+                $outcome = PayPalOrderStates::storeUnderClaim($db, $orderPk, $claim, $prior, $write);
+
+                // Another request took the settlement over; until it has stored the order nothing says the payment shows.
+                if ($outcome === 'lost') {
+                    $this->log('finalizeRenewalOrder: settlement of order ' . $orderTable->order_id . ' was taken over; payment ' . $transactionId . ' has to be checked', Log::ERROR);
+
+                    return false;
+                }
+
+                if ($outcome !== 'stored') {
+                    $this->log('finalizeRenewalOrder: order ' . $orderTable->order_id . ' not stored after payment ' . $transactionId, Log::ERROR);
+
+                    return false;
+                }
+            } else {
+                if (!$orderTable->load($orderPk)) {
+                    return false;
+                }
+
+                $owner  = (string) ($orderTable->transaction_id ?? '');
+                $status = strtoupper((string) ($orderTable->transaction_status ?? ''));
+
+                // The capture notice has just stored this same payment; it runs AfterPayment, which adds the period.
+                if ($status === 'COMPLETED' && $owner === $transactionId) {
+                    return $advanced = $this->storedPaymentCounted($orderTable, $transactionId);
+                }
+
+                // Another request is still settling this order: nothing says yet that the payment shows.
+                if ($status !== 'COMPLETED' && PayPalOrderStates::isSettledOrSettling($status)) {
+                    $this->log('finalizeRenewalOrder: order ' . $orderTable->order_id . ' is being settled by another request; payment ' . $transactionId . ' has to be checked', Log::ERROR);
+
+                    return false;
+                }
+
+                // Only an order confirmed ahead of its payment, with no payment on it, is written without a
+                // claim. The row is held from the check to the write, so an order cancelled or paid
+                // otherwise during the PayPal call keeps its state.
+                $db->transactionStart();
+
+                try {
+                    $locked = $db->setQuery(
+                        'SELECT ' . implode(', ', $db->quoteName(['order_state_id', 'transaction_id', 'order_refund']))
+                        . ' FROM ' . $db->quoteName('#__j2commerce_orders')
+                        . ' WHERE ' . $db->quoteName('j2commerce_order_id') . ' = ' . $orderPk . ' FOR UPDATE'
+                    )->loadObject();
+                    $usable = $locked !== null
+                        && $confirmedId > 0
+                        && (int) $locked->order_state_id === $confirmedId
+                        && (string) ($locked->transaction_id ?? '') === ''
+                        && (float) ($locked->order_refund ?? 0) <= 0;
+                    $stored = $usable && $write();
+
+                    $stored ? $db->transactionCommit() : $db->transactionRollback();
+                } catch (\Throwable $e) {
+                    $db->transactionRollback();
+
+                    throw $e;
+                }
+
+                if (!$usable) {
+                    $this->log('finalizeRenewalOrder: order ' . $orderTable->order_id . ' changed during the payment; payment ' . $transactionId . ' not applied', Log::ERROR);
+                    PayPalOrderStates::addHistoryOnce(
+                        $db,
+                        $orderTable,
+                        Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_RENEWAL_PAYMENT_NOT_APPLIED', $transactionId)
+                    );
+
+                    return false;
+                }
+
+                if (!$stored) {
+                    $this->log('finalizeRenewalOrder: order ' . $orderTable->order_id . ' not stored after payment ' . $transactionId, Log::ERROR);
+
+                    return false;
+                }
             }
 
             OrderHistoryHelper::add(
@@ -2075,17 +2520,190 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         Factory::getApplication()->getDispatcher()->dispatch($eventName, new Event($eventName, $args));
     }
 
-    /**
-     * Read the PayPal subscription id from metafields linked to a local sub.
-     */
-    private function loadPayPalSubscriptionId(int $subscriptionId): string
+    private function loadVaultId(int $subscriptionId): string
     {
         if ($subscriptionId <= 0) {
             return '';
         }
 
         $db        = $this->getDatabase();
-        $metakey   = 'paypal_subscription_id';
+        $metakey   = 'paypal_vault_id';
+        $namespace = 'subscription';
+        $resource  = 'subscriptions';
+
+        $query = $db->getQuery(true)
+            ->select($db->quoteName('metavalue'))
+            ->from($db->quoteName('#__j2commerce_metafields'))
+            ->where($db->quoteName('owner_id') . ' = :sid')
+            ->where($db->quoteName('owner_resource') . ' = :res')
+            ->where($db->quoteName('namespace') . ' = :ns')
+            ->where($db->quoteName('metakey') . ' = :metakey')
+            ->bind(':sid', $subscriptionId, ParameterType::INTEGER)
+            ->bind(':res', $resource)
+            ->bind(':ns', $namespace)
+            ->bind(':metakey', $metakey)
+            ->setLimit(1);
+
+        return (string) ($db->setQuery($query)->loadResult() ?? '');
+    }
+
+    /** The payment is on the order already; false until the request that stored it has added the period too. */
+    private function storedPaymentCounted(object $orderTable, string $transactionId): bool
+    {
+        if ($this->renewalCounted((string) $orderTable->order_id)) {
+            return true;
+        }
+
+        $this->log('finalizeRenewalOrder: payment ' . $transactionId . ' is stored on order ' . $orderTable->order_id . ' but its period is not counted yet', Log::ERROR);
+
+        return false;
+    }
+
+    /**
+     * A subscription now paid from a saved method leaves its PayPal-side plan. The link is set aside
+     * first, so the plan's own cancel notice cannot end the local subscription. Before a charge
+     * ($billedSince given) the plan is stopped first and its payments are read afterwards: a plan
+     * that took the period's payment keeps its set-aside link, so every later try is refused too.
+     * False means the saved method must not be charged.
+     */
+    private function retirePlan(int $subscriptionId, string $orderIdString = '', ?string $billedSince = null): bool
+    {
+        $planId  = $this->loadPayPalSubscriptionId($subscriptionId);
+        $pending = $planId === '' ? $this->loadPayPalSubscriptionId($subscriptionId, 'paypal_subscription_id_retired') : '';
+
+        if ($planId === '' && $pending === '') {
+            return true;
+        }
+
+        $planId = $planId !== '' ? $planId : $pending;
+
+        $rename = function (string $from, string $to) use ($subscriptionId, $planId): void {
+            $db        = $this->getDatabase();
+            $namespace = 'subscription';
+            $resource  = 'subscriptions';
+
+            $db->setQuery(
+                $db->getQuery(true)
+                    ->update($db->quoteName('#__j2commerce_metafields'))
+                    ->set($db->quoteName('metakey') . ' = :to')
+                    ->where($db->quoteName('owner_id') . ' = :sid')
+                    ->where($db->quoteName('owner_resource') . ' = :res')
+                    ->where($db->quoteName('namespace') . ' = :ns')
+                    ->where($db->quoteName('metakey') . ' = :from')
+                    ->where($db->quoteName('metavalue') . ' = :plan')
+                    ->bind(':to', $to)
+                    ->bind(':sid', $subscriptionId, ParameterType::INTEGER)
+                    ->bind(':res', $resource)
+                    ->bind(':ns', $namespace)
+                    ->bind(':from', $from)
+                    ->bind(':plan', $planId)
+            )->execute();
+        };
+
+        $cancelled = false;
+        $billed    = false;
+
+        try {
+            if ($pending === '') {
+                $rename('paypal_subscription_id', 'paypal_subscription_id_retired');
+            }
+
+            $cancelled = $this->getPayPalSubscriptions()->cancelSubscription($planId, 'Replaced by a saved payment method');
+
+            // Read after the cancel: a stopped plan takes no further payment, so this answer stands.
+            if ($cancelled && $billedSince !== null) {
+                $billed = $this->planBilledFor($planId, $billedSince);
+            }
+
+            // Only a confirmed cancel with no payment to account for leaves the set-aside state.
+            $cancelled && $billed === false && $rename('paypal_subscription_id_retired', 'paypal_subscription_id_canceled');
+        } catch (\Throwable $e) {
+            $billed = $cancelled ? null : $billed;
+            $this->log('retirePlan: exception for subscription #' . $subscriptionId . ' - ' . $e->getMessage(), Log::ERROR);
+        }
+
+        if ($cancelled && $billed === false) {
+            return true;
+        }
+
+        if ($cancelled) {
+            $this->log('retirePlan: the plan of subscription #' . $subscriptionId . ($billed ? ' has taken a payment for this period' : ' could not be read'), Log::ERROR);
+            $billed && $this->notePlanOnOrder($orderIdString, 'PLG_J2COMMERCE_PAYMENT_PAYPAL_PLAN_ALREADY_BILLED', $planId);
+
+            return false;
+        }
+
+        // The link stays set aside: PayPal may have cancelled the plan although no answer came back, and
+        // its cancel notice must not end the local subscription. The next renewal and a cancel in the
+        // store reach a set-aside plan again, and its sales are still counted.
+        $this->log('retirePlan: PayPal did not cancel the plan of subscription #' . $subscriptionId, Log::ERROR);
+        $this->notePlanOnOrder($orderIdString, 'PLG_J2COMMERCE_PAYMENT_PAYPAL_PLAN_NOT_CANCELED', $planId);
+
+        return false;
+    }
+
+    private function notePlanOnOrder(string $orderIdString, string $key, string $planId): void
+    {
+        try {
+            $orderTable = Factory::getApplication()->bootComponent('com_j2commerce')->getMVCFactory()->createTable('Order', 'Administrator');
+
+            if ($orderIdString !== '' && $orderTable->load(['order_id' => $orderIdString])) {
+                PayPalOrderStates::addHistoryOnce($this->getDatabase(), $orderTable, Text::sprintf($key, $planId));
+            }
+        } catch (\Throwable $e) {
+            $this->log('notePlanOnOrder: note failed for order ' . $orderIdString . ' - ' . $e->getMessage(), Log::ERROR);
+        }
+    }
+
+    /**
+     * Whether the plan took a payment for the period an order bills: its last payment is no older
+     * than a day before the order was made. Null when PayPal gave no usable answer.
+     */
+    private function planBilledFor(string $planId, string $orderCreatedOn): ?bool
+    {
+        $remote = $this->getPayPalSubscriptions()->getSubscriptionDetails($planId);
+        $code   = (int) ($remote['status'] ?? 0);
+
+        if ($code === 404) {
+            return false;
+        }
+
+        if ($code !== 200) {
+            return null;
+        }
+
+        // An answer without the plan's own status is not a reading of the plan, and a plan that can
+        // still bill has no final answer yet: this is asked once the plan is stopped.
+        $state = \is_array($remote['body'] ?? null) ? strtoupper((string) ($remote['body']['status'] ?? '')) : '';
+
+        if ($state === '' || \in_array($state, ['APPROVED', 'ACTIVE', 'SUSPENDED'], true)) {
+            return null;
+        }
+
+        $time = (string) ($remote['body']['billing_info']['last_payment']['time'] ?? '');
+
+        // A plan that never took a payment has no last payment; one without a time cannot be placed.
+        if ($time === '') {
+            return isset($remote['body']['billing_info']['last_payment']) ? null : false;
+        }
+
+        $last = strtotime($time);
+        $made = $orderCreatedOn !== '' ? strtotime($orderCreatedOn . ' UTC') : false;
+
+        return $last === false ? null : $last >= ($made !== false ? $made : time()) - 86400;
+    }
+
+    /**
+     * Read the PayPal subscription id from metafields linked to a local sub.
+     */
+
+    private function loadPayPalSubscriptionId(int $subscriptionId, string $metakey = 'paypal_subscription_id'): string
+    {
+        if ($subscriptionId <= 0) {
+            return '';
+        }
+
+        $db        = $this->getDatabase();
         $namespace = 'subscription';
         $resource  = 'subscriptions';
 
@@ -2239,12 +2857,12 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
 
         $orderId = (string) ($data['order_id'] ?? '');
 
-        // New subscriptions always use the Subscriptions API. Legacy NVP billing agreements
-        // only renew (onProcessRenewalPayment routes them by their stored BAID).
+        // A subscription order asks the buyer to save PayPal as a payment method; the store then
+        // charges this order and every renewal itself. No plan or schedule is created at PayPal.
         if ($this->isSubscriptionOrder($orderId)) {
             $this->log('onPaymentCreateOrder: subscription detected for order_id: ' . $orderId);
 
-            $result = $this->createPayPalSubscriptionForOrder($data);
+            $result = $this->createPayPalOrder($data, true);
         } else {
             $this->log('onPaymentCreateOrder: Starting PayPal order creation for order_id: ' . ($data['order_id'] ?? 'N/A'));
             $result = $this->createPayPalOrder($data);
@@ -2268,6 +2886,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         $paypalSubscriptionId = (string) ($data['paypal_subscription_id'] ?? '');
         $nvpToken             = (string) ($data['nvp_token'] ?? '');
         $nvpPayerId           = (string) ($data['nvp_payer_id'] ?? '');
+        $setupToken           = (string) ($data['vault_setup_token'] ?? '');
 
         // A subscription is recognised from the order's own items, not from a request field, and
         // each path checks the PayPal identifier it is handed against the one bound to the order.
@@ -2275,8 +2894,12 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             $this->log('onPaymentCaptureOrder: completing NVP Express Checkout for order_id: ' . $orderId);
             $result = $this->completeNvpExpressCheckoutForOrder($orderId, $nvpToken, $nvpPayerId);
         } elseif ($this->isSubscriptionOrder($orderId)) {
-            $this->log('onPaymentCaptureOrder: subscription detected for order_id: ' . $orderId . ' — finalizing via subscription approval');
-            $result = $this->finalizePayPalSubscriptionApproval($orderId, $paypalSubscriptionId);
+            $this->log('onPaymentCaptureOrder: subscription detected for order_id: ' . $orderId);
+
+            // A buyer who approved a PayPal-side plan on a page loaded before this version is still finalized that way.
+            $result = $paypalSubscriptionId !== '' && $setupToken === ''
+                ? $this->finalizePayPalSubscriptionApproval($orderId, $paypalSubscriptionId)
+                : $this->capturePayPalOrder('', $orderId, $setupToken);
         } else {
             $result = $this->capturePayPalOrder($paypalOrderId, $orderId);
         }
@@ -2313,294 +2936,6 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         $db->setQuery($query);
 
         return (int) $db->loadResult() > 0;
-    }
-
-    /**
-     * Build a synthetic subscription stub from the FIRST subscription product in
-     * an order. Reads period/period_units/subscription_length from the product's
-     * params JSON (subscriptionproduct namespace).
-     *
-     * Returned object satisfies the shape PayPalSubscriptions::createBillingPlan
-     * expects: id, product_id, period, period_units, subscription_length, renewal_amount.
-     */
-    private function buildSubscriptionStubFromOrder(string $orderIdString): ?\stdClass
-    {
-        $types = ProductTypeHelper::typesWith(ProductTypeHelper::SUBSCRIPTION);
-
-        if ($types === []) {
-            return null;
-        }
-
-        $db    = $this->getDatabase();
-        $query = $db->getQuery(true);
-        $query->select(['oi.product_id', 'oi.orderitem_finalprice', 'oi.orderitem_name', 'p.params'])
-            ->select($db->quoteName('v.params', 'variant_params'))
-            ->from($db->quoteName('#__j2commerce_orderitems', 'oi'))
-            ->innerJoin(
-                $db->quoteName('#__j2commerce_products', 'p')
-                . ' ON ' . $db->quoteName('p.j2commerce_product_id') . ' = ' . $db->quoteName('oi.product_id')
-            )
-            ->leftJoin(
-                $db->quoteName('#__j2commerce_variants', 'v')
-                . ' ON ' . $db->quoteName('v.j2commerce_variant_id') . ' = ' . $db->quoteName('oi.variant_id')
-            )
-            ->where($db->quoteName('oi.order_id') . ' = :oid')
-            ->where($db->quoteName('oi.product_type') . ' IN (' . implode(',', $query->bindArray($types, ParameterType::STRING)) . ')')
-            ->bind(':oid', $orderIdString)
-            ->setLimit(1);
-
-        $db->setQuery($query);
-
-        $row = $db->loadObject();
-
-        if (!$row) {
-            return null;
-        }
-
-        // Variable plans keep their billing terms on the ordered variant, not on the product.
-        $productParams = json_decode((string) ($row->params ?? '{}'), true);
-        $variantParams = json_decode((string) ($row->variant_params ?? '{}'), true);
-        $subParams     = !empty($variantParams['subscriptionproduct']['subscription_period'])
-            ? $variantParams['subscriptionproduct']
-            : ($productParams['subscriptionproduct'] ?? []);
-
-        $period      = strtoupper((string) ($subParams['subscription_period'] ?? 'M'));
-        $periodMap   = ['D' => 'DAY', 'W' => 'WEEK', 'M' => 'MONTH', 'Y' => 'YEAR'];
-        $periodNorm  = $periodMap[$period] ?? 'MONTH';
-        $periodUnits = max(1, (int) ($subParams['subscription_period_units'] ?? 1));
-        $length      = max(0, (int) ($subParams['subscription_length'] ?? 0));
-
-        return (object) [
-            'id'                  => (int) ($row->product_id ?? 0),
-            'product_id'          => (int) ($row->product_id ?? 0),
-            'period'              => $periodNorm,
-            'period_units'        => $periodUnits,
-            'subscription_length' => $length,
-            'renewal_amount'      => (float) ($row->orderitem_finalprice ?? 0),
-            'product_name'        => (string) ($row->orderitem_name ?? 'Subscription'),
-        ];
-    }
-
-    /** A start date this close could pass before the buyer finishes approving. */
-    private const MIN_START_LEAD_SECONDS = 3600;
-
-    /** A plan needs a recurring price and a first billing date PayPal will still accept. */
-    private static function isUsableSchedule(array $schedule): bool
-    {
-        $start = \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z', (string) ($schedule['start_time'] ?? ''), new \DateTimeZone('UTC'));
-
-        return (float) ($schedule['recurring_total'] ?? 0) > 0.0 && $start !== false && $start->getTimestamp() > time() + self::MIN_START_LEAD_SECONDS;
-    }
-
-    /**
-     * createOrder branch for subscription carts. Builds a PayPal Subscription
-     * (Catalog Product → Billing Plan → Subscription resource) instead of a
-     * one-off Orders v2 order. Returns the PayPal subscription id which the
-     * Smart Buttons SDK hands to its createSubscription callback.
-     *
-     * Stashes paypal_subscription_id, paypal_plan_id, paypal_product_id in the
-     * order's transaction_details JSON so onPaymentCaptureOrder + onAfterPayment
-     * can pick them up.
-     */
-    public function createPayPalSubscriptionForOrder(array $data): array
-    {
-        $placementLocks = [];
-
-        try {
-            $orderId = (string) ($data['order_id'] ?? '');
-
-            if ($orderId === '') {
-                return ['success' => false, 'error' => 'Missing order_id'];
-            }
-
-            $orderTable = Factory::getApplication()
-                ->bootComponent('com_j2commerce')
-                ->getMVCFactory()
-                ->createTable('Order', 'Administrator');
-
-            if (!$orderTable->load(['order_id' => $orderId])) {
-                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_ORDER_NOT_FOUND')];
-            }
-
-            if ($this->hasPendingPayment($orderTable)) {
-                return [
-                    'success' => false,
-                    'pending' => true,
-                    'error'   => Text::_('COM_J2COMMERCE_PAYPAL_PAYMENT_PENDING'),
-                ];
-            }
-
-            // The same entry rule the REST create and the NVP start apply.
-            if (
-                !PayPalOrderStates::isAwaitingPayment((int) $orderTable->order_state_id, $this->params)
-                || (float) ($orderTable->order_refund ?? 0) > 0
-                || PayPalOrderStates::isSettledOrSettling((string) ($orderTable->transaction_status ?? ''))
-            ) {
-                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_INVALID_REQUEST')];
-            }
-
-            // The same placement rules the one-off checkout applies, before anything exists at PayPal.
-            $placementLocks = RedemptionHelper::acquireLocks(RedemptionHelper::lockKeys($orderId));
-
-            if ($placementLocks === null) {
-                $placementLocks = [];
-                $this->log('createPayPalSubscriptionForOrder: placement locks not available - order_id: ' . $orderId, Log::ERROR);
-
-                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
-            }
-
-            if (($refusal = RedemptionHelper::blocksRepayment($orderTable) ?? $this->blocksCheckoutPlacement($orderTable)) !== null) {
-                $this->log('createPayPalSubscriptionForOrder: discount no longer redeemable - order_id: ' . $orderId . ': ' . $refusal, Log::ERROR);
-
-                return ['success' => false, 'error' => $refusal];
-            }
-
-            // The check reserves nothing; approval takes the locks again and checks again.
-            RedemptionHelper::releaseLocks($placementLocks);
-            $placementLocks = [];
-
-            $stub = $this->buildSubscriptionStubFromOrder($orderId);
-
-            if ($stub === null) {
-                $this->log(
-                    'createPayPalSubscriptionForOrder: no subscription product in order ' . $orderId,
-                    Log::ERROR
-                );
-
-                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
-            }
-
-            $currency = $this->getCurrency($orderTable);
-
-            if (!PayPalCurrencyHelper::isValid($currency)) {
-                return [
-                    'success' => false,
-                    'error'   => Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_CURRENCY_NOT_SUPPORTED', $currency),
-                ];
-            }
-
-            $brand   = (string) Factory::getApplication()->get('sitename', 'J2Commerce');
-            $context = [
-                'brand_name'     => $brand,
-                'product_name'   => $stub->product_name,
-                'currency_code'  => $currency,
-                'catalog_prefix' => 'j2c',
-            ];
-
-            // A subscription app can set its own billing date; the plan then follows it.
-            $scheduleEvent = new Event('onJ2CommerceGetSubscriptionGatewaySchedule', ['order' => $orderTable, 'result' => null]);
-            Factory::getApplication()->getDispatcher()->dispatch('onJ2CommerceGetSubscriptionGatewaySchedule', $scheduleEvent);
-            $schedule = $scheduleEvent->getArgument('result');
-
-            if (\is_array($schedule)) {
-                // Falling back to a plain plan would bill the wrong amount on the wrong date, so an unusable schedule stops here.
-                if (!self::isUsableSchedule($schedule)) {
-                    $this->log('createPayPalSubscriptionForOrder: unusable gateway schedule for order ' . $orderId, Log::ERROR);
-
-                    return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
-                }
-
-                $context['recurring_total'] = (float) $schedule['recurring_total'];
-                $context['start_time']      = (string) $schedule['start_time'];
-            }
-
-            $subs = $this->getPayPalSubscriptions();
-
-            $productId = $subs->getOrCreateCatalogProduct($stub, $context);
-            $planId    = $subs->createBillingPlan($stub, $orderTable, $context);
-
-            $userId = (int) ($orderTable->user_id ?? 0);
-            $user   = $userId > 0
-                ? Factory::getApplication()->getIdentity()
-                : null;
-
-            // Best-effort name + email from the buyer. Falls back to order's user_email
-            // and order info billing address if available.
-            $given   = $user && !empty($user->name) ? trim(explode(' ', $user->name, 2)[0] ?? 'Customer') : 'Customer';
-            $surname = $user && !empty($user->name) && str_contains($user->name, ' ')
-                ? trim(substr($user->name, strpos($user->name, ' ') + 1))
-                : 'PayPal';
-            $email   = (string) ($orderTable->user_email ?? '');
-
-            if ($email === '' && $user) {
-                $email = (string) ($user->email ?? '');
-            }
-
-            $returnUrl = Route::_(
-                'index.php?option=com_j2commerce&view=checkout&task=checkout.confirmPayment'
-                . '&orderpayment_type=' . $this->_name
-                . '&order_id=' . urlencode($orderId),
-                false,
-                Route::TLS_IGNORE,
-                true
-            );
-            $cancelUrl = Route::_(
-                'index.php?option=com_j2commerce&view=checkout',
-                false,
-                Route::TLS_IGNORE,
-                true
-            );
-
-            $context += [
-                'subscriber_given_name' => $given,
-                'subscriber_surname'    => $surname,
-                'subscriber_email'      => $email,
-                'return_url'            => $returnUrl,
-                'cancel_url'            => $cancelUrl,
-            ];
-
-            $created = $subs->createSubscription($planId, $stub, $context);
-
-            if (empty($created['success'])) {
-                $this->log('createPayPalSubscriptionForOrder: ' . ($created['error'] ?? 'create failed'), Log::ERROR);
-
-                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
-            }
-
-            // A retry on a plain plan must not keep an earlier attempt's figure, and a plain plan otherwise stores no key.
-            $recurringTotal    = isset($context['recurring_total'])
-                ? PayPalCurrencyHelper::format(CurrencyHelper::convertForOrder($context['recurring_total'], $orderTable), $currency)
-                : null;
-            $hadRecurringTotal = isset(PayPalOrderStates::details((string) ($orderTable->transaction_details ?? ''))['paypal_recurring_total']);
-
-            $bound = $this->bindPayPalReference($orderTable, [
-                'paypal_subscription_id' => $created['id'],
-                'paypal_plan_id'         => $planId,
-                'paypal_product_id'      => $productId,
-                'subscription_status'    => $created['status'],
-            ] + ($recurringTotal !== null || $hadRecurringTotal ? ['paypal_recurring_total' => $recurringTotal] : []));
-
-            if (!$bound) {
-                $this->log(
-                    'createPayPalSubscriptionForOrder: order ' . $orderId . ' stopped awaiting payment during the call',
-                    Log::ERROR
-                );
-
-                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_INVALID_REQUEST')];
-            }
-
-            $this->log(\sprintf(
-                'createPayPalSubscriptionForOrder: order=%s paypal_sub=%s plan=%s product=%s',
-                $orderId,
-                $created['id'],
-                $planId,
-                $productId
-            ));
-
-            return [
-                'success'                => true,
-                'is_subscription'        => true,
-                'paypal_subscription_id' => $created['id'],
-                'plan_id'                => $planId,
-                'approve_url'            => $created['approve_url'],
-            ];
-        } catch (\Throwable $e) {
-            $this->log('createPayPalSubscriptionForOrder exception: ' . $e->getMessage(), Log::ERROR);
-
-            return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
-        } finally {
-            RedemptionHelper::releaseLocks($placementLocks);
-        }
     }
 
     /**
@@ -3120,6 +3455,12 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         $vars->debug      = (int) $this->params->get('debug', 0);
 
         $vars->is_subscription = $this->isSubscriptionOrder((string) $vars->order_id);
+        // PayPal's approval page for a saved payment method shows no amount, so the store states it.
+        $vars->subscription_notice = $vars->is_subscription
+            ? (CurrencyHelper::baseChargeAmount($order) > 0.0
+                ? Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_SUBSCRIPTION_NOTICE', CurrencyHelper::formatForOrder(CurrencyHelper::baseChargeAmount($order), $order))
+                : Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_SUBSCRIPTION_NOTICE_TRIAL'))
+            : '';
 
         $this->log('_prePayment: Prepared vars - order_id: ' . $vars->order_id . ', currency: ' . $vars->currency_code . ', amount: ' . $vars->orderpayment_amount . ', is_subscription: ' . ($vars->is_subscription ? '1' : '0'));
 
@@ -3238,7 +3579,8 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         }
     }
 
-    public function createPayPalOrder(array $data): array
+    /** With $vaultSetup the buyer is asked to save PayPal as a payment method and no PayPal order is created yet. */
+    public function createPayPalOrder(array $data, bool $vaultSetup = false): array
     {
         try {
             $orderId = $data['order_id'] ?? '';
@@ -3293,24 +3635,40 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             $this->log('createPayPalOrder: Sending order data to PayPal API - order_id: ' . $orderId . ', total: ' . $orderData['total'] . ' ' . $currency . ', items: ' . \count($orderData['items']));
 
             $orders = $this->getPayPalOrders();
-            $result = $orders->createOrder($orderData);
+            $root   = rtrim(Uri::root(), '/') . '/';
+            $result = $vaultSetup ? $orders->createSetupToken($root, $root) : $orders->createOrder($orderData);
+            $refKey = $vaultSetup ? 'vault_setup_token' : 'paypal_order_id';
 
             $this->log('createPayPalOrder: PayPal API response - status: ' . $result['status']);
 
             if ($result['status'] >= 200 && $result['status'] < 300) {
-                $paypalOrderId = $result['body']['id'] ?? '';
+                $paypalOrderId = (string) ($result['body']['id'] ?? '');
 
-                if (!$this->bindPayPalReference($orderTable, ['paypal_order_id' => $paypalOrderId])) {
+                if ($paypalOrderId === '' || !$this->bindPayPalReference($orderTable, [$refKey => $paypalOrderId])) {
                     $this->log(
-                        'createPayPalOrder: order ' . $orderId . ' stopped awaiting payment during the call',
+                        $paypalOrderId === ''
+                            ? 'createPayPalOrder: PayPal returned no id for order ' . $orderId
+                            : 'createPayPalOrder: order ' . $orderId . ' stopped awaiting payment during the call',
                         Log::ERROR
                     );
 
                     return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_INVALID_REQUEST')];
                 }
 
-                $this->log('createPayPalOrder: Success - paypal_order_id: ' . $paypalOrderId);
-                return ['success' => true, 'paypal_order_id' => $paypalOrderId];
+                if ($vaultSetup && $this->vaultRefused()) {
+                    $this->vaultRefused(false);
+                }
+
+                $this->log('createPayPalOrder: Success - ' . $refKey . ($vaultSetup ? '' : ': ' . $paypalOrderId));
+                return ['success' => true, $refKey => $paypalOrderId];
+            }
+
+            // PayPal refuses the request itself when the account may not save payment methods.
+            if ($vaultSetup && $result['status'] === 403) {
+                $this->log('createPayPalOrder: saving payment methods is not available on this PayPal account (HTTP ' . $result['status'] . ')', Log::ERROR);
+                $this->vaultRefused(true);
+
+                return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_NOT_AVAILABLE')];
             }
 
             $errorMessage = $result['body']['message'] ?? 'PayPal order creation failed';
@@ -3319,7 +3677,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             $this->log("createPayPalOrder: Failed (HTTP {$result['status']}) - $errorMessage$detailStr", Log::ERROR);
 
             return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->log('createPayPalOrder: Exception - ' . $e->getMessage(), Log::ERROR);
             Factory::getApplication()->getLogger()->error(
                 'PayPal order creation exception: ' . $e->getMessage(),
@@ -3327,6 +3685,174 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             );
 
             return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
+        }
+    }
+
+    /**
+     * The saved method is kept on the order with the approval it came from. A later approval replaces
+     * it only after PayPal refused the earlier charge: while that answer is unknown the same request
+     * is repeated, so one order is never charged on two methods.
+     *
+     * @param array<string, mixed> $details
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    private function chargeApprovedSetup(object $orderTable, string $setupToken, array $details): array
+    {
+        $orders  = $this->getPayPalOrders();
+        $vaultId = (string) ($details['paypal_vault_id'] ?? '');
+        // The marker names this order: a renewal order starts as a copy of another order's details.
+        $open    = (string) ($details['vault_charge_open'] ?? '') === (string) $orderTable->order_id;
+        $zero    = CurrencyHelper::gatewayAmount($orderTable) <= 0.0 && (float) $orderTable->order_total <= 0.0;
+
+        if ($vaultId === '' || (!$open && !hash_equals((string) ($details['vault_id_token'] ?? ''), $setupToken))) {
+            $token   = $orders->createPaymentToken($setupToken);
+            $vaultId = $token['status'] >= 200 && $token['status'] < 300 ? (string) ($token['body']['id'] ?? '') : '';
+
+            if ($vaultId === '') {
+                $this->log('chargeApprovedSetup: no saved payment method for order ' . $orderTable->order_id . ' (HTTP ' . $token['status'] . ')', Log::ERROR);
+
+                return ['status' => $token['status'] >= 400 ? $token['status'] : 502, 'body' => $token['body'], 'unsent' => true];
+            }
+        }
+
+        $orderId = (string) $orderTable->order_id;
+        $data    = $zero ? [] : $this->buildOrderData($orderTable, $orderId, $this->getCurrency($orderTable));
+
+        // Checked before the attempt is opened: a charge that cannot be built is never sent, so nothing may wait on it.
+        if (!$zero && !$open) {
+            try {
+                $orders->assertBuildable($data);
+            } catch (\RuntimeException $e) {
+                $this->log('chargeApprovedSetup: order ' . $orderId . ' cannot be charged - ' . $e->getMessage(), Log::ERROR);
+
+                return ['status' => 422, 'body' => [], 'unsent' => true];
+            }
+        }
+
+        // A renewal order leaves the subscription's plan at PayPal here, in the same order as a
+        // scheduled renewal: the plan is stopped, then its payments are read. The saved method is
+        // put on the order first, and the order is marked for its charge only afterwards, so no
+        // other request can send the charge while the plan is still being settled.
+        $renewalOf = (int) ($orderTable->subscription_id ?? 0);
+
+        if (!$open && $renewalOf > 0) {
+            if (!$this->bindPayPalReference($orderTable, ['paypal_vault_id' => $vaultId, 'vault_id_token' => $setupToken, 'paypal_order_id' => ''], $vaultId)) {
+                $this->log('chargeApprovedSetup: order ' . $orderId . ' changed during the request', Log::ERROR);
+
+                return ['status' => 409, 'body' => [], 'unsent' => true];
+            }
+
+            if (!$this->retirePlan($renewalOf, $orderId, (string) ($orderTable->created_on ?? ''))) {
+                $this->log('chargeApprovedSetup: PayPal plan of renewal order ' . $orderId . ' is not settled; saved method not charged', Log::ERROR);
+
+                return ['status' => 503, 'body' => [], 'unsent' => true];
+            }
+        }
+
+        if (!$open && !$this->bindPayPalReference($orderTable, [
+            'paypal_vault_id'   => $vaultId,
+            'vault_id_token'    => $setupToken,
+            'vault_charge_open' => $zero ? '' : (string) $orderTable->order_id,
+            'vault_charge_by'   => 'buyer',
+            'vault_opened_at'   => time(),
+            // A renewal order starts as a copy of another order's details.
+            'paypal_order_id' => '',
+        ], $vaultId)) {
+            $this->log('chargeApprovedSetup: order ' . $orderTable->order_id . ' changed during the request', Log::ERROR);
+
+            return ['status' => 409, 'body' => [], 'unsent' => true];
+        }
+
+        // Nothing to pay today: the saved method is all this order needs.
+        if ($zero) {
+            return ['status' => 200, 'body' => ['purchase_units' => [['payments' => ['captures' => [[
+                'id'     => '',
+                'status' => 'COMPLETED',
+                'amount' => ['value' => '0', 'currency_code' => $this->getCurrency($orderTable)],
+            ]]]]]]];
+        }
+
+        // The attempt number is read once the order is marked: a renewal run may have closed an
+        // attempt since the details were read, and the charge, its record and every repeat use one number.
+        $attempt = (int) ($details['vault_attempt'] ?? 0);
+
+        if (!$open) {
+            $marked = $this->storedAttempt($orderTable, $vaultId);
+
+            // A mark that is no longer this request's belongs to a newer attempt: nothing is sent.
+            if ($marked === null) {
+                return ['status' => 409, 'body' => [], 'unsent' => true];
+            }
+
+            $attempt = $marked;
+        }
+
+        return ['attempt' => $attempt] + $orders->chargeVaultToken(
+            $vaultId,
+            $data,
+            // A charge a renewal run left unanswered is repeated exactly as it was sent.
+            !$open || (string) ($details['vault_charge_by'] ?? '') !== 'store',
+            $attempt
+        );
+    }
+
+    /** The attempt number of the charge this order is marked for on the given saved method; null when the mark is another request's. */
+    private function storedAttempt(object $orderTable, string $vaultId): ?int
+    {
+        $db      = $this->getDatabase();
+        $orderPk = (int) $orderTable->j2commerce_order_id;
+        $details = PayPalOrderStates::details((string) $db->setQuery(
+            $db->getQuery(true)
+                ->select($db->quoteName('transaction_details'))
+                ->from($db->quoteName('#__j2commerce_orders'))
+                ->where($db->quoteName('j2commerce_order_id') . ' = :pk')
+                ->bind(':pk', $orderPk, ParameterType::INTEGER)
+        )->loadResult());
+
+        return (string) ($details['vault_charge_open'] ?? '') === (string) $orderTable->order_id && (string) ($details['paypal_vault_id'] ?? '') === $vaultId
+            ? (int) ($details['vault_attempt'] ?? 0)
+            : null;
+    }
+
+    /**
+     * Records PayPal's order id, which the capture webhooks match on, and closes the attempt after a
+     * refusal so the buyer's next approval is used and sent as a new request.
+     *
+     * @param array<string, mixed> $details
+     * @param array{status: int, body: array<string, mixed>} $result
+     */
+    private function noteSetupCharge(object $orderTable, array $details, array $result): void
+    {
+        $status  = (int) $result['status'];
+        $capture = strtoupper((string) ($result['body']['purchase_units'][0]['payments']['captures'][0]['status'] ?? ''));
+        $issue   = (string) ($result['body']['details'][0]['issue'] ?? $result['body']['name'] ?? '');
+        // 409, 429, a duplicate invoice and an in-flight duplicate request: PayPal may have charged, so the attempt stays open.
+        $unknown = \in_array($status, [409, 429], true) || !empty($result['uncertain']) || \in_array($issue, ['DUPLICATE_INVOICE_ID', 'ORDER_ALREADY_CAPTURED'], true) || str_contains($issue, 'PREVIOUS_REQUEST') || str_contains($issue, 'IN_PROGRESS');
+        // A repeat of an unanswered charge is closed only by PayPal's verdict on the payment itself:
+        // an error about the request (401, 403) says nothing about the first one.
+        $repeat  = (string) ($details['vault_charge_open'] ?? '') === (string) $orderTable->order_id;
+        // An answer to a request that never reached the charge closes nothing: another request may hold the attempt.
+        $refused = empty($result['unsent']) && (
+            ($status >= 400 && $status < 500 && !$unknown && (!$repeat || \in_array($issue, self::TERMINAL_REFUSALS, true)))
+            || \in_array($capture, ['DECLINED', 'FAILED'], true)
+        );
+        $keys    = [];
+
+        if ((string) ($result['body']['id'] ?? '') !== '') {
+            $keys['paypal_order_id'] = (string) $result['body']['id'];
+        }
+
+        if ($refused) {
+            $keys['vault_charge_open'] = '';
+            $keys['vault_attempt']     = (int) ($result['attempt'] ?? $details['vault_attempt'] ?? 0) + 1;
+
+            if (isset($keys['paypal_order_id'])) {
+                $keys['vault_refused'] = [$keys['paypal_order_id']];
+            }
+        }
+
+        if ($keys !== [] && !$this->bindPayPalReference($orderTable, $keys, '', (int) ($result['attempt'] ?? $details['vault_attempt'] ?? 0))) {
+            $this->log('noteSetupCharge: could not record the PayPal reference on order ' . $orderTable->order_id, Log::ERROR);
         }
     }
 
@@ -3371,7 +3897,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             // Prices are tax-exclusive: add both product and shipping taxes explicitly.
             $tax = CurrencyHelper::convertForOrder((float) $orderTable->order_tax + (float) $orderTable->order_shipping_tax, $orderTable);
         }
-        $discount = CurrencyHelper::convertForOrder((float) $orderTable->order_discount, $orderTable);
+        $discount = CurrencyHelper::convertForOrder((float) $orderTable->order_discount + (float) $orderTable->order_credit, $orderTable);
         // Fees and their tax are carried in order_surcharge, not order_tax.
         $handling = CurrencyHelper::convertForOrder((float) $orderTable->order_surcharge, $orderTable);
         $total    = CurrencyHelper::gatewayAmount($orderTable);
@@ -3390,7 +3916,8 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         ];
     }
 
-    public function capturePayPalOrder(string $paypalOrderId, string $orderId): array
+    /** With $setupToken the buyer approved saving PayPal: the saved method is created and charged for this order. */
+    public function capturePayPalOrder(string $paypalOrderId, string $orderId, ?string $setupToken = null): array
     {
         $placementLocks = [];
 
@@ -3425,9 +3952,9 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
 
             // The PayPal order id must match the one stored on this local order.
             $storedDetails = json_decode($orderTable->transaction_details ?? '{}', true);
-            $boundPayPalId = (string) ($storedDetails['paypal_order_id'] ?? '');
+            $boundPayPalId = (string) ($storedDetails[$setupToken === null ? 'paypal_order_id' : 'vault_setup_token'] ?? '');
 
-            if ($boundPayPalId === '' || !hash_equals($boundPayPalId, $paypalOrderId)) {
+            if ($boundPayPalId === '' || !hash_equals($boundPayPalId, $setupToken ?? $paypalOrderId)) {
                 $this->log('capturePayPalOrder: PayPal order id not bound to local order - order_id: ' . $orderId, Log::ERROR);
                 return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_INVALID_REQUEST')];
             }
@@ -3467,16 +3994,81 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
 
             // Not an order whose coupon or voucher another order has used up since the confirm step.
             // Refused before the capture call, so no money has moved.
-            if (($refusal = RedemptionHelper::blocksPlacement($orderTable)) !== null) {
+            if (($refusal = $this->blocksCheckoutPlacement($orderTable)) !== null) {
                 $this->log('capturePayPalOrder: discount no longer redeemable - order_id: ' . $orderId . ': ' . $refusal, Log::ERROR);
 
                 return ['success' => false, 'error' => $refusal];
             }
 
+            // A checkout that began before the store ran its own renewals may have left an approved
+            // PayPal-side plan on this order. It is stopped first, or PayPal would bill it as well.
+            $stalePlan = \is_array($storedDetails) ? (string) ($storedDetails['paypal_subscription_id'] ?? '') : '';
+            $renewalOf = (int) ($orderTable->subscription_id ?? 0);
+
+            if ($setupToken !== null && $stalePlan !== '' && $renewalOf === 0) {
+                $stopped = false;
+
+                try {
+                    $plans   = $this->getPayPalSubscriptions();
+                    $remote  = $plans->getSubscriptionDetails($stalePlan);
+                    $billing = \in_array(strtoupper((string) ($remote['body']['status'] ?? '')), ['APPROVED', 'ACTIVE', 'SUSPENDED'], true);
+
+                    // A plan the buyer never approved, or one PayPal no longer knows, cannot bill.
+                    $stopped = (int) $remote['status'] === 404
+                        || ((int) $remote['status'] === 200 && (string) ($remote['body']['status'] ?? '') !== '' && !$billing)
+                        || ($billing && $plans->cancelSubscription($stalePlan, 'Replaced by a saved payment method'));
+
+                    // Read once the plan is stopped, so the answer stands: a plan that has taken a
+                    // payment already makes a charge on the saved method a second one.
+                    $after = $stopped && (int) $remote['status'] !== 404 ? $plans->getSubscriptionDetails($stalePlan) : null;
+
+                    if ($after !== null && (
+                        (int) $after['status'] !== 200
+                        || (string) ($after['body']['status'] ?? '') === ''
+                        || \in_array(strtoupper((string) $after['body']['status']), ['APPROVED', 'ACTIVE', 'SUSPENDED'], true)
+                    )) {
+                        $stopped = false;
+                    } elseif ($after !== null && isset($after['body']['billing_info']['last_payment'])) {
+                        $this->log('capturePayPalOrder: PayPal plan on order ' . $orderId . ' has already taken a payment', Log::ERROR);
+                        PayPalOrderStates::addHistoryOnce(
+                            $this->getDatabase(),
+                            $orderTable,
+                            Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_PLAN_ALREADY_BILLED', $stalePlan)
+                        );
+
+                        return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
+                    }
+                } catch (\Throwable $e) {
+                    $stopped = false;
+                    $this->log('capturePayPalOrder: PayPal plan stop exception - ' . $e->getMessage(), Log::ERROR);
+                }
+
+                if (!$stopped) {
+                    $this->log('capturePayPalOrder: PayPal plan on order ' . $orderId . ' could not be stopped', Log::ERROR);
+
+                    return ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), 'transient' => true];
+                }
+            }
+
             $this->log('capturePayPalOrder: Sending capture request to PayPal API');
 
             $orders = $this->getPayPalOrders();
-            $result = $orders->captureOrder($paypalOrderId);
+            $result = $setupToken === null
+                ? $orders->captureOrder($paypalOrderId)
+                : $this->chargeApprovedSetup($orderTable, $setupToken, \is_array($storedDetails) ? $storedDetails : []);
+
+            if ($setupToken !== null) {
+                // Another request for this order got there first: the buyer is sent on if it is paid.
+                if (
+                    $result['status'] === 409
+                    && $orderTable->load((int) $orderTable->j2commerce_order_id)
+                    && PayPalOrderStates::isSettledOrSettling((string) ($orderTable->transaction_status ?? ''))
+                ) {
+                    return $this->settledElsewhere($orderTable, 'capture_id', true);
+                }
+
+                $this->noteSetupCharge($orderTable, \is_array($storedDetails) ? $storedDetails : [], $result);
+            }
 
             $this->log('capturePayPalOrder: PayPal API response - status: ' . $result['status']);
 
@@ -3669,7 +4261,7 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                 'code'      => (string) ($result['body']['details'][0]['issue'] ?? ''),
                 'transient' => $result['status'] === 0 || $result['status'] === 429 || $result['status'] >= 500,
             ];
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->log('capturePayPalOrder: Exception - ' . $e->getMessage(), Log::ERROR);
             Factory::getApplication()->getLogger()->error(
                 'PayPal capture exception: ' . $e->getMessage(),
@@ -3879,7 +4471,8 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
      *   testCheckStatus       — given paypal_subscription_id query param, returns PayPal subscription details
      *   testCancel            — given paypal_subscription_id query param, cancels at PayPal
      *
-     * All tasks gate on core.admin ACL + form token. Sandbox-only by design — refuses to run when sandbox=0.
+     * All tasks gate on core.admin ACL + form token. The test tasks refuse to run when sandbox=0;
+     * checkVaultAccess runs in both modes.
      */
     public function onAjaxHandler(Event $event): void
     {
@@ -3903,12 +4496,19 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         $user = $app->getIdentity();
 
         if (!$user || $user->guest || !$user->authorise('core.admin')) {
-            $event->setArgument('result', ['ok' => false, 'error' => 'Forbidden', 'status' => 403]);
+            $event->setArgument('result', ['ok' => false, 'error' => 'Forbidden', 'message' => Text::_('JERROR_ALERTNOAUTHOR'), 'status' => 403]);
             return;
         }
 
         if ($app->getInput()->getMethod() !== 'POST' || !Session::checkToken('post')) {
             $event->setArgument('result', ['ok' => false, 'error' => 'Invalid token', 'status' => 403]);
+            return;
+        }
+
+        // Read-only question to PayPal, so it runs in live mode too.
+        if ($task === 'checkVaultAccess') {
+            $event->setArgument('result', $this->checkVaultAccess());
+
             return;
         }
 
@@ -3935,6 +4535,53 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         }
 
         $event->setArgument('result', $result);
+    }
+
+    /**
+     * PayPal accepts a request to save a payment method only from an account approved for it. The
+     * request made here is never shown to a buyer, so nothing is saved and it lapses on its own.
+     *
+     * @return array{ok: bool, enabled: bool, message: string}
+     */
+    private function checkVaultAccess(): array
+    {
+        $mode = Text::_((int) $this->params->get('sandbox', 0) === 1 ? 'PLG_J2COMMERCE_PAYMENT_PAYPAL_MODE_SANDBOX' : 'PLG_J2COMMERCE_PAYMENT_PAYPAL_MODE_LIVE');
+
+        try {
+            $root   = rtrim(Uri::root(), '/') . '/';
+            $result = $this->getPayPalOrders()->createSetupToken($root, $root);
+        } catch (\Throwable $e) {
+            $this->log('checkVaultAccess exception: ' . $e->getMessage(), Log::ERROR);
+
+            // The client reports a refused Client ID or Secret as an exception naming the status.
+            $key = str_contains($e->getMessage(), 'HTTP 401') ? 'PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_CHECK_BAD_KEYS' : 'PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_CHECK_NO_ANSWER';
+
+            return ['ok' => false, 'enabled' => false, 'message' => Text::sprintf($key, $mode)];
+        }
+
+        $status = (int) $result['status'];
+
+        if ($status >= 200 && $status < 300) {
+            $this->vaultRefused(false);
+
+            return ['ok' => true, 'enabled' => true, 'message' => Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_CHECK_ENABLED', $mode)];
+        }
+
+        $this->log('checkVaultAccess: HTTP ' . $status . ' ' . ($result['body']['details'][0]['issue'] ?? $result['body']['name'] ?? ''), Log::WARNING);
+
+        // 403 is PayPal's answer to an account that may not save payment methods, the same test checkout
+        // uses; 401 means the Client ID or Secret is wrong. Any other status says nothing about the account.
+        $key = match ($status) {
+            401     => 'PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_CHECK_BAD_KEYS',
+            403     => 'PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_CHECK_DISABLED',
+            default => 'PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_CHECK_NO_ANSWER',
+        };
+
+        if ($key === 'PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_CHECK_DISABLED') {
+            $this->vaultRefused(true);
+        }
+
+        return ['ok' => true, 'enabled' => false, 'message' => Text::sprintf($key, $mode)];
     }
 
     /**
@@ -4203,18 +4850,34 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
 
     public function onGetDashboardMessages(Event $event): void
     {
+        $result = $event->getArgument('result', []);
+        $link   = Route::_('index.php?option=com_plugins&task=plugin.edit&layout=edit&extension_id=' . (int) $this->getExtensionId());
+
+        if ($this->vaultRefused()) {
+            $result[] = [
+                'id'          => 'plg_payment_paypal_vault_refused',
+                'text'        => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_REFUSED_WARNING'),
+                'type'        => 'warning',
+                'icon'        => 'fa-brands fa-paypal',
+                'dismissible' => 'session',
+                'link'        => $link,
+                'linkText'    => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_CONFIGURE'),
+                'priority'    => 90,
+            ];
+            $event->setArgument('result', $result);
+        }
+
         if (!(bool) $this->params->get('sandbox', 0)) {
             return;
         }
 
-        $result   = $event->getArgument('result', []);
         $result[] = [
             'id'          => 'plg_payment_paypal_sandbox_warning',
             'text'        => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_SANDBOX_WARNING'),
             'type'        => 'warning',
             'icon'        => 'fa-brands fa-paypal',
             'dismissible' => 'session',
-            'link'        => Route::_('index.php?option=com_plugins&task=plugin.edit&layout=edit&extension_id=' . (int) $this->getExtensionId()),
+            'link'        => $link,
             'linkText'    => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_CONFIGURE'),
             'priority'    => 100,
         ];
