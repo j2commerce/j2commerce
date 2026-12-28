@@ -378,13 +378,16 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             // here carries the strip and length rules the field set declares.
             $values = CustomFieldHelper::collectAddressData($fields, $data) + $data;
 
-            // If editing an existing address, verify ownership
+            // Only the user's own billing row is updated. Shipping and vendor rows share this table.
             if ($addressId > 0) {
+                $type  = 'billing';
                 $query = $db->getQuery(true)
                     ->select($db->quoteName('user_id'))
                     ->from($db->quoteName('#__j2commerce_addresses'))
                     ->where($db->quoteName('j2commerce_address_id') . ' = :id')
-                    ->bind(':id', $addressId, ParameterType::INTEGER);
+                    ->where($db->quoteName('type') . ' = :type')
+                    ->bind(':id', $addressId, ParameterType::INTEGER)
+                    ->bind(':type', $type);
 
                 $db->setQuery($query);
                 $ownerUserId = (int) $db->loadResult();
@@ -436,12 +439,16 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
     private function loadAddressByUser(int $userId): ?object
     {
+        $type  = 'billing';
         $db    = $this->getDatabase();
         $query = $db->getQuery(true)
             ->select('*')
             ->from($db->quoteName('#__j2commerce_addresses'))
             ->where($db->quoteName('user_id') . ' = :uid')
+            ->where($db->quoteName('type') . ' = :type')
             ->bind(':uid', $userId, ParameterType::INTEGER)
+            ->bind(':type', $type)
+            ->order($db->quoteName('j2commerce_address_id') . ' ASC')
             ->setLimit(1);
 
         $db->setQuery($query);
