@@ -1667,8 +1667,7 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
 
     // ── Localisation data install ────────────────────────────────────────────────
 
-    /** Runs only on an already-seeded table; a fresh seed from zones.sql already carries every correction. */
-    private function refreshZoneData(DatabaseInterface $db): void
+    private function loadZoneDataHelper(): void
     {
         // The namespace map is read before install runs; on a reinstall over kept tables the
         // component's namespace may not be in it yet.
@@ -1677,15 +1676,40 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
         if (!class_exists(ZoneDataHelper::class) && file_exists($helperFile)) {
             require_once $helperFile;
         }
+    }
+
+    /** Runs only on an already-seeded table; a fresh seed from countries.sql already carries every correction. */
+    private function refreshCountryData(DatabaseInterface $db): void
+    {
+        $this->loadZoneDataHelper();
+
+        $result = ZoneDataHelper::applyCountries($db, $this->previousVersion);
+
+        $this->debugLog(\sprintf(
+            'LOCALISATION: countries changed %d, retired %d, added %d, kept as the store set them %d, withdrawn but in use %d',
+            $result['changed'],
+            $result['retired'],
+            $result['added'],
+            $result['kept'],
+            $result['in_use']
+        ));
+    }
+
+    /** Runs only on an already-seeded table; a fresh seed from zones.sql already carries every correction. */
+    private function refreshZoneData(DatabaseInterface $db): void
+    {
+        $this->loadZoneDataHelper();
 
         $result = ZoneDataHelper::apply($db, $this->previousVersion);
 
         $this->debugLog(\sprintf(
-            'LOCALISATION: zones renamed %d, retired %d, added %d, kept as the store set them %d',
+            'LOCALISATION: zones renamed %d, recoded %d, retired %d, added %d, kept as the store set them %d, outdated but in use %d',
             $result['renamed'],
+            $result['recoded'],
             $result['retired'],
             $result['added'],
-            $result['kept']
+            $result['kept'],
+            $result['in_use']
         ));
     }
 
@@ -1711,6 +1735,8 @@ class Com_J2commerceInstallerScript implements InstallerScriptInterface
 
             if ($needsCountries) {
                 $this->executeSqlFile($installer->getPath('source') . '/administrator/components/com_j2commerce/sql/install/mysql/countries.sql');
+            } else {
+                $this->refreshCountryData($db);
             }
         } catch (\Throwable $e) {
             $this->debugLog('LOCALISATION: countries error (see the j2commerce log)');

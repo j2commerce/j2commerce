@@ -20,6 +20,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\CartHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CartOrder;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CartReminderHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ConfigHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\CustomFieldHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\InventoryHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderHelper;
@@ -1410,7 +1411,7 @@ class CartsController extends BaseController
             $json['error']['country_id'] = Text::_('COM_J2COMMERCE_ESTIMATE_COUNTRY_REQUIRED');
         }
 
-        if (!$zoneId && $zoneRequired) {
+        if (!$zoneId && $zoneRequired && CustomFieldHelper::isZoneRequired($countryId)) {
             $json['error']['zone_id'] = Text::_('COM_J2COMMERCE_ESTIMATE_ZONE_REQUIRED');
         }
 
@@ -1499,7 +1500,7 @@ class CartsController extends BaseController
             $json['error']['country_id'] = Text::_('COM_J2COMMERCE_ESTIMATE_COUNTRY_REQUIRED');
         }
 
-        if (!$zoneId && $zoneRequired) {
+        if (!$zoneId && $zoneRequired && CustomFieldHelper::isZoneRequired($countryId)) {
             $json['error']['zone_id'] = Text::_('COM_J2COMMERCE_ESTIMATE_ZONE_REQUIRED');
         }
 

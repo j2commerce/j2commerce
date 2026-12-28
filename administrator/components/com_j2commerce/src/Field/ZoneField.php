@@ -97,6 +97,7 @@ class ZoneField extends ListField
      *
      * If a country_field is specified and we can determine the current country value,
      * only zones for that country are returned. Otherwise, all enabled zones are returned.
+     * The saved zone is listed even when it is disabled, so saving the form keeps it.
      *
      * @return  array  The field options.
      *
@@ -104,7 +105,8 @@ class ZoneField extends ListField
      */
     public function getOptions(): array
     {
-        $options = parent::getOptions();
+        $options  = parent::getOptions();
+        $savedIds = array_values(array_filter(array_map('intval', (array) $this->value), static fn (int $id): bool => $id > 0));
 
         try {
             $db    = Factory::getContainer()->get(DatabaseInterface::class);
@@ -114,8 +116,16 @@ class ZoneField extends ListField
                     $db->quoteName('zone_name', 'text'),
                 ])
                 ->from($db->quoteName('#__j2commerce_zones'))
-                ->where($db->quoteName('enabled') . ' = 1')
                 ->order($db->quoteName('zone_name') . ' ASC');
+
+            $visible = $db->quoteName('enabled') . ' = 1';
+
+            if ($savedIds) {
+                $visible = '(' . $visible . ' OR ' . $db->quoteName('j2commerce_zone_id')
+                    . ' IN (' . implode(',', $query->bindArray($savedIds)) . '))';
+            }
+
+            $query->where($visible);
 
             // If country_field is set, try to filter by the current country value
             if (!empty($this->countryField) && $this->form) {
@@ -141,6 +151,14 @@ class ZoneField extends ListField
             Factory::getApplication()->enqueueMessage(Text::_('COM_J2COMMERCE_ERROR_LOADING_ZONES'), 'error');
         }
 
+        // Without a selected or an empty option the browser preselects the first zone in the list.
+        if (
+            !empty($this->countryField)
+            && !array_filter($options, static fn (object $option): bool => empty($option->value) || \in_array((int) $option->value, $savedIds, true))
+        ) {
+            array_unshift($options, HTMLHelper::_('select.option', '', Text::sprintf('COM_J2COMMERCE_SELECT_PLACEHOLDER', Text::_('COM_J2COMMERCE_ZONE'))));
+        }
+
         return $options;
     }
 
@@ -162,6 +180,7 @@ class ZoneField extends ListField
         // For edit forms with groups, it might be: jform_group_fieldname
         $countryFieldId = $formControl . '_' . $group . $this->countryField;
         $zoneFieldId    = $this->id;
+        $savedZoneId    = \is_scalar($this->value) ? (int) $this->value : 0;
 
         // Get language strings (JS-safe via htmlspecialchars)
         // JSON-encoded: these are read as JavaScript string literals below and set
@@ -232,7 +251,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // On page load, if country is selected, load zones with the current zone value
     const initialCountryId = countrySelect.value;
-    const initialZoneId = zoneSelect.value || 0;
+    const initialZoneId = {$savedZoneId};
 
     if (initialCountryId && initialCountryId !== '0' && initialCountryId !== '') {
         loadZones(initialCountryId, initialZoneId);
