@@ -58,6 +58,100 @@ final class PayPalOrders
     }
 
     /**
+     * Merchant-initiated capture against a saved PayPal payment method. PayPal creates and captures
+     * the order in one call; the request id makes a repeated attempt for the same renewal order a no-op.
+     *
+     * @param array<string, mixed> $orderData
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    public function chargeVaultToken(string $vaultId, array $orderData, bool $buyerPresent = false, int $attempt = 0): array
+    {
+        return $this->sendVaultCharge($vaultId, $orderData, $buyerPresent, $attempt);
+    }
+
+    /**
+     * Throws when the order's lines do not add up to a body PayPal accepts. Nothing is sent.
+     *
+     * @param array<string, mixed> $orderData
+     */
+    public function assertBuildable(array $orderData): void
+    {
+        $this->buildBody($orderData);
+    }
+
+    /**
+     * @param array<string, mixed> $orderData
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    private function sendVaultCharge(string $vaultId, array $orderData, bool $buyerPresent, int $attempt): array
+    {
+        // A refused checkout attempt is followed by a new request; a repeat of the same one is not.
+        $requestKey = $vaultId . '|' . ($orderData['invoice_id'] ?? '') . ($attempt > 0 ? '|' . $attempt : '');
+
+        try {
+            $body = $this->buildBody($orderData);
+        } catch (\RuntimeException $e) {
+            if ($buyerPresent) {
+                throw $e;
+            }
+
+            // A renewal whose amount the store owner changed no longer adds up from the copied lines.
+            // The order total is what is owed, so it is charged as one line.
+            $body = $this->buildBody([
+                'items'    => [['name' => (string) ($orderData['invoice_id'] ?? ''), 'quantity' => 1, 'unit_amount' => $orderData['total']]],
+                'shipping' => 0,
+                'tax'      => 0,
+                'handling' => 0,
+                'discount' => 0,
+            ] + $orderData);
+        }
+
+        $body['payment_source'] = [
+            'paypal' => [
+                'vault_id'          => $vaultId,
+                'stored_credential' => $buyerPresent
+                    ? ['payment_initiator' => 'CUSTOMER', 'payment_type' => 'RECURRING', 'usage' => 'FIRST']
+                    : ['payment_initiator' => 'MERCHANT', 'usage' => 'SUBSEQUENT'],
+            ],
+        ];
+
+        return $this->client->requestWithRetry('POST', '/v2/checkout/orders', $body, [
+            'PayPal-Request-Id: vault-' . md5($requestKey),
+            'Prefer: return=representation',
+        ]);
+    }
+
+    /**
+     * Asks the buyer to let the store save PayPal as a payment method. Nothing is charged.
+     *
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    public function createSetupToken(string $returnUrl, string $cancelUrl): array
+    {
+        return $this->client->request('POST', '/v3/vault/setup-tokens', [
+            'payment_source' => ['paypal' => [
+                'usage_type'         => 'MERCHANT',
+                'usage_pattern'      => 'SUBSCRIPTION_PREPAID',
+                'customer_type'      => 'CONSUMER',
+                'experience_context' => ['return_url' => $returnUrl, 'cancel_url' => $cancelUrl],
+            ]],
+        ]);
+    }
+
+    /**
+     * Turns an approved setup token into the saved payment method. The request id is the setup
+     * token, so a repeated call returns the same saved method.
+     *
+     * @return array{status: int, body: array<string, mixed>}
+     */
+    public function createPaymentToken(string $setupToken): array
+    {
+        return $this->client->requestWithRetry('POST', '/v3/vault/payment-tokens', [
+            'payment_source' => ['token' => ['id' => $setupToken, 'type' => 'SETUP_TOKEN']],
+        ], ['PayPal-Request-Id: vault-token-' . $setupToken]);
+    }
+
+    /**
      * @param array<string, mixed> $orderData
      * @return array<string, mixed>
      */

@@ -167,6 +167,16 @@
                 <field type="spacer" />
 
                 <field
+                    name="vault_check"
+                    type="paypalvaultcheck"
+                    addfieldprefix="J2Commerce\Plugin\J2Commerce\PaymentPaypal\Field"
+                    label="PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_CHECK_LABEL"
+                    description="PLG_J2COMMERCE_PAYMENT_PAYPAL_VAULT_CHECK_DESC"
+                />
+
+                <field type="spacer" />
+
+                <field
                     name="nvp_section_note"
                     type="note"
                     label="PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_SECTION_LABEL"

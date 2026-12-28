@@ -153,13 +153,15 @@ final class PayPalWebhooks
      * Map a PayPal subscription id (I-XXX...) to a local J2Commerce subscription id
      * by reading the paypal_subscription_id metafield set at onJ2CommerceAfterPayment.
      */
-    private function loadLocalSubscriptionByPayPalId(string $paypalSubscriptionId): ?\stdClass
+    private function loadLocalSubscriptionByPayPalId(string $paypalSubscriptionId, bool $orSetAside = false): ?\stdClass
     {
         if ($paypalSubscriptionId === '') {
             return null;
         }
 
-        $metakey       = 'paypal_subscription_id';
+        $metakeys      = $orSetAside
+            ? ['paypal_subscription_id', 'paypal_subscription_id_retired', 'paypal_subscription_id_canceled']
+            : ['paypal_subscription_id'];
         $namespace     = 'subscription';
         $ownerResource = 'subscriptions';
 
@@ -170,11 +172,10 @@ final class PayPalWebhooks
                 $this->db->quoteName('#__j2commerce_subscriptions', 's')
                 . ' ON ' . $this->db->quoteName('s.id') . ' = ' . $this->db->quoteName('m.owner_id')
             )
-            ->where($this->db->quoteName('m.metakey') . ' = :metakey')
+            ->whereIn($this->db->quoteName('m.metakey'), $metakeys, ParameterType::STRING)
             ->where($this->db->quoteName('m.namespace') . ' = :ns')
             ->where($this->db->quoteName('m.owner_resource') . ' = :res')
             ->where($this->db->quoteName('m.metavalue') . ' = :pps')
-            ->bind(':metakey', $metakey)
             ->bind(':ns', $namespace)
             ->bind(':res', $ownerResource)
             ->bind(':pps', $paypalSubscriptionId)
@@ -271,7 +272,9 @@ final class PayPalWebhooks
             return ['status' => 200, 'message' => 'Sale event not subscription-related'];
         }
 
-        $subscription = $this->loadLocalSubscriptionByPayPalId($paypalSubId);
+        // A plan set aside for a saved payment method bills until PayPal confirms its cancel, and a sale
+        // taken just before the cancel is announced after it: both still count.
+        $subscription = $this->loadLocalSubscriptionByPayPalId($paypalSubId, true);
 
         if ($subscription === null) {
             // No local subscription yet: this may be the first payment of a checkout order still awaiting it.
@@ -828,6 +831,16 @@ final class PayPalWebhooks
         $boundPayPalId = (string) ($storedDetails['paypal_order_id'] ?? '');
         $eventOrderId  = (string) ($resource['supplementary_data']['related_ids']['order_id'] ?? '');
 
+        // A saved-method charge whose answer never reached the store left no PayPal order id here.
+        if (
+            $eventOrderId !== ''
+            && $boundPayPalId !== $eventOrderId
+            && \is_array($storedDetails)
+            && (string) ($storedDetails['vault_charge_open'] ?? '') === (string) $orderTable->order_id
+        ) {
+            $boundPayPalId = $this->adoptOpenVaultCharge($orderTable, $eventOrderId);
+        }
+
         if ($boundPayPalId === '' || $eventOrderId === '' || !hash_equals($boundPayPalId, $eventOrderId)) {
             return ['status' => 400, 'message' => 'PayPal order id not bound to local order'];
         }
@@ -1129,6 +1142,8 @@ final class PayPalWebhooks
             return ['status' => 404, 'message' => 'Order not found'];
         }
 
+        $this->adoptIfOpen($order, $resource);
+
         // Same binding the completed handler applies. A capture resource always carries the
         // related order id, so an absent one is treated as a mismatch here.
         if ($this->matchesBinding($order, $resource) !== true) {
@@ -1140,6 +1155,42 @@ final class PayPalWebhooks
         // download grant it issued stays live. A reversal or refund may still demote.
         if ($this->hasSettled($order, $params)) {
             return ['status' => 409, 'message' => 'Order already settled'];
+        }
+
+        // A notice that arrives after PayPal's refusal of the same order does not put the hold back.
+        $refused = (array) (PayPalOrderStates::details((string) ($order->transaction_details ?? ''))['vault_refused'] ?? []);
+
+        if (\in_array((string) ($resource['supplementary_data']['related_ids']['order_id'] ?? ''), $refused, true)) {
+            return ['status' => 200, 'message' => 'Capture already refused; ignored'];
+        }
+
+        // The same comparison the completed notice makes, before the order is shown as held.
+        $captureAmount   = (float) ($resource['amount']['value'] ?? 0);
+        $captureCurrency = (string) ($resource['amount']['currency_code'] ?? '');
+        $expectedCcy     = $this->orderCurrency($order);
+        $expectedAmount  = $this->roundToCurrency(CurrencyHelper::gatewayAmount($order), $expectedCcy);
+
+        if (
+            $captureCurrency !== $expectedCcy
+            || !PayPalCurrencyHelper::sameAmount($captureAmount, $expectedAmount, $expectedCcy)
+        ) {
+            Factory::getApplication()->getLogger()->error(
+                'PayPal webhook pending capture amount mismatch — manual review required',
+                [
+                    'category' => 'j2commerce.paypal',
+                    'order_id' => $order->order_id,
+                    'captured' => $captureAmount . ' ' . $captureCurrency,
+                    'expected' => $expectedAmount . ' ' . $expectedCcy,
+                ]
+            );
+
+            PayPalOrderStates::addHistoryOnce($this->db, $order, Text::sprintf(
+                'COM_J2COMMERCE_ORDER_HISTORY_PAYMENT_MISMATCH',
+                $captureAmount . ' ' . $captureCurrency,
+                $expectedAmount . ' ' . $expectedCcy
+            ));
+
+            return ['status' => 409, 'message' => 'Amount/currency mismatch'];
         }
 
         $pendingStateId = PayPalOrderStates::resolve($params, PayPalOrderStates::PENDING);
@@ -1194,6 +1245,8 @@ final class PayPalWebhooks
             return ['status' => 404, 'message' => 'Order not found'];
         }
 
+        $this->adoptIfOpen($order, $resource);
+
         // Same binding the completed handler applies. A capture resource always carries the
         // related order id, so an absent one is treated as a mismatch here.
         if ($this->matchesBinding($order, $resource) !== true) {
@@ -1216,6 +1269,9 @@ final class PayPalWebhooks
             && (int) $order->order_state_id === $failedStateId
             && strtoupper((string) ($order->transaction_status ?? '')) === 'DENIED'
         ) {
+            // The order already shows an earlier refusal; this one still ends the attempt it answers.
+            $this->closeVaultAttempt($order, (string) ($resource['supplementary_data']['related_ids']['order_id'] ?? ''));
+
             return ['status' => 200, 'message' => 'Order already in the requested state'];
         }
 
@@ -1240,11 +1296,92 @@ final class PayPalWebhooks
             return ['status' => 409, 'message' => 'Order already settled'];
         }
 
+        $this->closeVaultAttempt($order, (string) ($resource['supplementary_data']['related_ids']['order_id'] ?? ''));
+
         if ($wasHeld) {
             $this->sendOrderEmails((string) $order->order_id, false);
         }
 
         return ['status' => 200, 'message' => 'Capture denied'];
+    }
+
+    /**
+     * A pending or denied notice for a saved-method charge whose answer never reached the store:
+     * the order takes PayPal's order id on PayPal's own record of it, as the completed notice does.
+     *
+     * @param array<string, mixed> $resource
+     */
+    private function adoptIfOpen(\stdClass $order, array $resource): void
+    {
+        $details      = json_decode((string) ($order->transaction_details ?? ''), true);
+        $eventOrderId = (string) ($resource['supplementary_data']['related_ids']['order_id'] ?? '');
+
+        if (
+            $eventOrderId === ''
+            || !\is_array($details)
+            || (string) ($details['paypal_order_id'] ?? '') === $eventOrderId
+            || (string) ($details['vault_charge_open'] ?? '') !== (string) $order->order_id
+        ) {
+            return;
+        }
+
+        $this->adoptOpenVaultCharge($order, $eventOrderId);
+    }
+
+    /** PayPal has answered the saved-method charge with a refusal: the next approval is a new request. */
+    private function closeVaultAttempt(\stdClass $order, string $paypalOrderId): void
+    {
+        try {
+            $orderPk = (int) $order->j2commerce_order_id;
+            $current = (string) $this->db->setQuery(
+                $this->db->getQuery(true)
+                    ->select($this->db->quoteName('transaction_details'))
+                    ->from($this->db->quoteName('#__j2commerce_orders'))
+                    ->where($this->db->quoteName('j2commerce_order_id') . ' = :pk')
+                    ->bind(':pk', $orderPk, ParameterType::INTEGER)
+            )->loadResult();
+            $details = json_decode($current, true);
+
+            // Only the attempt this notice answers: a newer one has no PayPal order yet, or another.
+            if (
+                !\is_array($details)
+                || $paypalOrderId === ''
+                || (string) ($details['vault_charge_open'] ?? '') !== (string) $order->order_id
+                || (string) ($details['paypal_order_id'] ?? '') !== $paypalOrderId
+                || \in_array($paypalOrderId, (array) ($details['vault_refused'] ?? []), true)
+            ) {
+                return;
+            }
+
+            $details['vault_charge_open'] = '';
+            $details['vault_attempt']     = (int) ($details['vault_attempt'] ?? 0) + 1;
+
+            // A late notice for this refused PayPal order must not be taken for the next attempt.
+            if ((string) ($details['paypal_order_id'] ?? '') !== '') {
+                $details['vault_refused'] = \array_slice(array_values(array_unique(array_merge(
+                    (array) ($details['vault_refused'] ?? []),
+                    [(string) $details['paypal_order_id']]
+                ))), -5);
+            }
+
+            $updated = json_encode($details);
+
+            $this->db->setQuery(
+                $this->db->getQuery(true)
+                    ->update($this->db->quoteName('#__j2commerce_orders'))
+                    ->set($this->db->quoteName('transaction_details') . ' = :details')
+                    ->where($this->db->quoteName('j2commerce_order_id') . ' = :pk')
+                    ->where($this->db->quoteName('transaction_details') . ' = :current')
+                    ->bind(':details', $updated)
+                    ->bind(':pk', $orderPk, ParameterType::INTEGER)
+                    ->bind(':current', $current)
+            )->execute();
+        } catch (\Throwable $e) {
+            Factory::getApplication()->getLogger()->error(
+                'PayPal webhook could not close the saved-method attempt: ' . $e->getMessage(),
+                ['category' => 'j2commerce.paypal', 'order_id' => $order->order_id]
+            );
+        }
     }
 
     /**
@@ -1689,6 +1826,77 @@ final class PayPalWebhooks
         $this->db->setQuery($query);
 
         return $this->db->loadObject();
+    }
+
+    /**
+     * Binds a PayPal order to the local order it was created for, on PayPal's own record of it: the
+     * event alone is not enough. Returns the bound id, or an empty string when it is not this order's.
+     */
+    private function adoptOpenVaultCharge(object $orderTable, string $paypalOrderId): string
+    {
+        $known = json_decode((string) ($orderTable->transaction_details ?? ''), true);
+
+        $known = \is_array($known) ? $known : [];
+
+        // The open attempt already has its PayPal order, or this one belongs to an earlier attempt
+        // PayPal refused: a late notice for it answers no open charge.
+        if (
+            (string) ($known['paypal_order_id'] ?? '') !== ''
+            || \in_array($paypalOrderId, (array) ($known['vault_refused'] ?? []), true)
+        ) {
+            return '';
+        }
+
+        try {
+            $remote = $this->client->request('GET', '/v2/checkout/orders/' . rawurlencode($paypalOrderId));
+        } catch (\Throwable) {
+            return '';
+        }
+
+        $unit = $remote['body']['purchase_units'][0] ?? [];
+
+        if (
+            (int) $remote['status'] !== 200
+            || (string) ($unit['custom_id'] ?? '') !== (string) $orderTable->j2commerce_order_id
+            || (string) ($unit['invoice_id'] ?? '') !== $orderTable->invoice_prefix . $orderTable->order_id
+        ) {
+            return '';
+        }
+
+        // A PayPal order made before this attempt was opened belongs to an earlier one.
+        $openedAt = (int) ($known['vault_opened_at'] ?? 0);
+        $madeAt   = strtotime((string) ($remote['body']['create_time'] ?? ''));
+
+        if ($openedAt > 0 && $madeAt !== false && $madeAt < $openedAt - 300) {
+            return '';
+        }
+
+        $orderPk = (int) $orderTable->j2commerce_order_id;
+        $current = (string) $orderTable->transaction_details;
+        $details = json_decode($current, true);
+        $details = \is_array($details) ? $details : [];
+
+        $details['paypal_order_id'] = $paypalOrderId;
+        $updated                    = json_encode($details);
+
+        $this->db->setQuery(
+            $this->db->getQuery(true)
+                ->update($this->db->quoteName('#__j2commerce_orders'))
+                ->set($this->db->quoteName('transaction_details') . ' = :details')
+                ->where($this->db->quoteName('j2commerce_order_id') . ' = :pk')
+                ->where($this->db->quoteName('transaction_details') . ' = :current')
+                ->bind(':details', $updated)
+                ->bind(':pk', $orderPk, ParameterType::INTEGER)
+                ->bind(':current', $current)
+        )->execute();
+
+        if ($this->db->getAffectedRows() !== 1) {
+            return '';
+        }
+
+        $orderTable->transaction_details = $updated;
+
+        return $paypalOrderId;
     }
 
     /**

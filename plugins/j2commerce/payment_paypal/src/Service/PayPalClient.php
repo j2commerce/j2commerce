@@ -139,7 +139,6 @@ final class PayPalClient
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error    = curl_error($ch);
-        curl_close($ch);
 
         if ($httpCode !== 200) {
             $this->_log("OAuth failed: HTTP $httpCode - $error", 'ERROR');
@@ -196,10 +195,9 @@ final class PayPalClient
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $error    = curl_error($ch);
-        curl_close($ch);
 
         $responseBody = json_decode($response, true) ?? [];
-        $this->_logPayload("Response HTTP $httpCode: ", (string) $response);
+        $this->_logPayload("Response HTTP $httpCode: ", (string) $response, 'DEBUG', str_starts_with($endpoint, '/v3/vault/') ? 'vault' : '');
 
         if ($httpCode === 401 && !$isRetry) {
             $this->_log('Received 401, refreshing token and retrying', 'INFO');
@@ -222,10 +220,12 @@ final class PayPalClient
     /**
      * @param array<string, mixed>|null $body
      * @param array<string> $extraHeaders
-     * @return array{status: int, body: array<string, mixed>}
+     * @return array{status: int, body: array<string, mixed>, uncertain?: bool}  uncertain: a server error came before this answer, so an earlier try may have gone through
      */
     public function requestWithRetry(string $method, string $endpoint, ?array $body = null, array $extraHeaders = []): array
     {
+        $serverError = false;
+
         // A caller's own id wins: sending two PayPal-Request-Id headers left theirs unused.
         $headers = preg_grep('/^PayPal-Request-Id:/i', $extraHeaders)
             ? $extraHeaders
@@ -249,10 +249,12 @@ final class PayPalClient
                 break;
             }
 
+            $serverError = $serverError || $result['status'] >= 500;
+
             $this->_log("Retryable status {$result['status']}, will retry", 'WARNING');
         }
 
-        return $result;
+        return $serverError ? $result + ['uncertain' => true] : $result;
     }
 
     /** One token shared by all requests. Lifetime is in minutes (9 hours); the stored expiry decides validity. */
@@ -308,13 +310,13 @@ final class PayPalClient
      * Redaction is built here rather than at the call site so a debug-off install does not
      * decode, walk and re-encode every PayPal response only to discard the result.
      */
-    private function _logPayload(string $prefix, string $payload, string $type = 'DEBUG'): void
+    private function _logPayload(string $prefix, string $payload, string $type = 'DEBUG', string $container = ''): void
     {
         if (!$this->shouldLog($type)) {
             return;
         }
 
-        $this->_log($prefix . $this->redact($payload), $type);
+        $this->_log($prefix . $this->redact($payload, $container), $type);
     }
 
     private function _log(string $message, string $type = 'INFO'): void
@@ -344,7 +346,7 @@ final class PayPalClient
      * Falls back to the payload's length when it does not decode, so a malformed body is
      * never echoed verbatim.
      */
-    private function redact(string $json): string
+    private function redact(string $json, string $container = ''): string
     {
         $decoded = json_decode($json, true);
 
@@ -354,7 +356,7 @@ final class PayPalClient
             return '[unloggable payload, ' . \strlen($json) . ' bytes]';
         }
 
-        $redacted = json_encode($this->redactValue($decoded));
+        $redacted = json_encode($this->redactValue($decoded, $container));
 
         if ($redacted === false) {
             return '[unloggable payload, ' . \strlen($json) . ' bytes]';

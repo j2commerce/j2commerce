@@ -244,8 +244,6 @@ final class PayPalNvpClient
         $curlError   = curl_error($ch);
         $httpStatus  = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
 
-        curl_close($ch);
-
         if ($rawResponse === false || $rawResponse === '') {
             $this->log('NVP transport error: ' . $curlError, \Joomla\CMS\Log\Log::ERROR);
 

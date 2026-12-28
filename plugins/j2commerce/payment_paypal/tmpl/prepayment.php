@@ -38,6 +38,12 @@ $clientId = $vars->client_id ?? '';
         </p>
     <?php endif; ?>
 
+    <?php if (!empty($vars->subscription_notice)): ?>
+        <p class="j2commerce-paypal-subscription-notice">
+            <?php echo htmlspecialchars($vars->subscription_notice, ENT_QUOTES, 'UTF-8'); ?>
+        </p>
+    <?php endif; ?>
+
 </div>
 
 <!-- PayPal Button Container -->

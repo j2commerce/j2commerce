@@ -186,10 +186,10 @@
         };
 
         const baseUrl = sandbox ? 'https://www.sandbox.paypal.com/sdk/js' : 'https://www.paypal.com/sdk/js';
-        // Subscriptions require vault=true + intent=subscription on the SDK URL.
-        // One-off Orders v2 carts use vault=false + intent=capture.
+        // A subscription order only asks the buyer to save PayPal, so the SDK is loaded without a
+        // purchase intent; the store charges the order itself once the buyer has approved.
         const sdkUrl = isSubscription
-            ? `${baseUrl}?client-id=${encodeURIComponent(clientId)}&vault=true&intent=subscription&components=buttons`
+            ? `${baseUrl}?client-id=${encodeURIComponent(clientId)}&components=buttons`
             : `${baseUrl}?client-id=${encodeURIComponent(clientId)}&currency=${encodeURIComponent(currency)}&intent=capture&components=buttons`;
 
         container.dataset.paypalInitialized = 'true';
@@ -229,7 +229,7 @@
                         showError(Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_ERROR').replace('%s', () => msg));
                     },
 
-                    // Called before createOrder/createSubscription — the SDK's own hook for
+                    // Called before createOrder/createVaultSetupToken — the SDK's own hook for
                     // blocking the flow (the popup/iframe) from starting at all.
                     onClick: (data, actions) => {
                         if (!isTermsSatisfied()) {
@@ -243,11 +243,11 @@
                 };
 
                 if (isSubscription) {
-                    buttonConfig.createSubscription = async () => {
+                    buttonConfig.createVaultSetupToken = async () => {
                         storeErrorShown = false;
 
                         try {
-                            debugLog('createSubscription: Starting subscription creation');
+                            debugLog('createVaultSetupToken: Starting');
                             hideMessages();
 
                             const requestBody = {
@@ -270,29 +270,38 @@
                                 throw new Error(Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_TRY_AGAIN'));
                             }
 
-                            debugLog('createSubscription: Response:', { status: response.status, data });
+                            debugLog('createVaultSetupToken: Response:', { status: response.status, data });
 
-                            if (!response.ok || !data.success || !data.paypal_subscription_id) {
+                            if (!response.ok || !data.success || !data.vault_setup_token) {
+                                if (data.pending) {
+                                    container.hidden = true;
+                                }
                                 throw new Error(data.error || Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_TRY_AGAIN'));
                             }
 
-                            debugLog('createSubscription: PayPal subscription ID:', data.paypal_subscription_id);
-                            return data.paypal_subscription_id;
+                            return data.vault_setup_token;
                         } catch (error) {
-                            console.error('[PayPal] createSubscription error:', error);
+                            console.error('[PayPal] createVaultSetupToken error:', error);
                             showError(error.message || Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_TRY_AGAIN'));
                             storeErrorShown = true;
+
+                            // The buttons that held focus are gone, so focus moves to the message.
+                            if (container.hidden) {
+                                errorContainer?.setAttribute('tabindex', '-1');
+                                errorContainer?.focus();
+                            }
+
                             throw error;
                         }
                     };
 
                     buttonConfig.onApprove = async (data) => {
                         try {
-                            debugLog('onApprove (subscription): Approving subscription:', data.subscriptionID);
+                            debugLog('onApprove (subscription): PayPal saved, charging the order');
                             showProcessing();
 
                             const requestBody = {
-                                paypal_subscription_id: data.subscriptionID,
+                                vault_setup_token: data.vaultSetupToken,
                                 order_id: orderId,
                                 [csrfToken]: '1'
                             };
@@ -305,8 +314,9 @@
 
                             const result = parseJsonResponse(await response.text());
 
+                            // This request charges: an unreadable answer may still be a payment.
                             if (!result) {
-                                throw new Error(Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_TRY_AGAIN'));
+                                throw new Error(Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_CONTACT_SUPPORT'));
                             }
 
                             debugLog('onApprove (subscription): Finalize response:', { status: response.status, result });
@@ -321,6 +331,9 @@
                                     errorContainer?.focus();
                                     return;
                                 }
+                                if (result.code === 'INSTRUMENT_DECLINED') {
+                                    throw new Error(Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_DECLINED'));
+                                }
                                 throw new Error(result.error || Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_CONTACT_SUPPORT'));
                             }
 
@@ -333,7 +346,10 @@
                             }
                         } catch (error) {
                             console.error('[PayPal] onApprove (subscription) error:', error);
-                            showError(error.message || Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_CONTACT_SUPPORT'));
+                            // A dropped connection carries the browser's own untranslated text.
+                            showError(error instanceof TypeError || !error.message
+                                ? Joomla.Text._('PLG_J2COMMERCE_PAYMENT_PAYPAL_JS_CONTACT_SUPPORT')
+                                : error.message);
                         }
                     };
                 } else {
