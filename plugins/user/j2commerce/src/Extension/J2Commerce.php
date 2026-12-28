@@ -15,6 +15,7 @@ namespace J2Commerce\Plugin\User\J2Commerce\Extension;
 \defined('_JEXEC') or die;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\CustomFieldHelper;
+use J2Commerce\Plugin\User\J2Commerce\Field\AddressfieldsField;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Document\HtmlDocument;
 use Joomla\CMS\Factory;
@@ -139,7 +140,13 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
             return;
         }
 
-        $app      = $this->getApplication();
+        $app = $this->getApplication();
+
+        // Admin: only the user edit form carries the address. Site: only on new registration.
+        if ($app->isClient('administrator') ? !$this->isUserFormSave($userId, (bool) $isNew) : !$isNew) {
+            return;
+        }
+
         $j2Fields = $this->cleanFieldMap($app->getInput()->get('j2reg', [], 'ARRAY'));
 
         if (empty($j2Fields)) {
@@ -148,15 +155,37 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
         $disableName = (int) $this->params->get('disable_name', 0);
         if ($disableName) {
-            $j2Fields = $this->inferNameFromJoomlaFields($j2Fields);
+            $j2Fields = $this->inferNameFromUser($j2Fields, $data);
         }
 
-        $isAdmin = $app->isClient('administrator');
+        $this->saveAddress($j2Fields, $userId);
+    }
 
-        // Admin: always save. Site: only on new registration.
-        if ($isAdmin || $isNew) {
-            $this->saveAddress($j2Fields, $userId);
+    /** True when the request is the com_users user form saving this very user, by someone who may do so. */
+    private function isUserFormSave(int $userId, bool $isNew): bool
+    {
+        $app   = $this->getApplication();
+        $input = $app->getInput();
+        $actor = $app->getIdentity();
+
+        // The dispatcher has already split "user.apply" into controller and task.
+        if (
+            !$actor
+            || $input->getCmd('option') !== 'com_users'
+            || $input->getCmd('controller') !== 'user'
+            || !\in_array($input->getCmd('task'), ['apply', 'save', 'save2new'], true)
+            || !$input->get('jform', [], 'ARRAY')
+            || $input->getInt('id', 0) !== ($isNew ? 0 : $userId)
+        ) {
+            return false;
         }
+
+        if ($isNew) {
+            return $actor->authorise('core.create', 'com_users');
+        }
+
+        // com_users lets everyone edit their own account.
+        return (int) $actor->id === $userId || $actor->authorise('core.edit', 'com_users');
     }
 
     private function injectAddressFields(Form $form, mixed $data): void
@@ -202,10 +231,11 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
         $field = $fs->addChild('field');
         $field->addAttribute('name', 'j2commerce_address_html');
-        $field->addAttribute('type', 'note');
+        $field->addAttribute('type', 'Addressfields');
+        $field->addAttribute('addfieldprefix', 'J2Commerce\\Plugin\\User\\J2Commerce\\Field');
         $field->addAttribute('label', '');
-        $field->addAttribute('description', $html);
 
+        AddressfieldsField::setMarkup($form, $html);
         $form->load($xml->asXML());
     }
 
@@ -216,60 +246,27 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         string $fieldHtml,
         int $disableName
     ): string {
-        $html = '';
+        $skip     = $disableName ? ['email', 'first_name', 'last_name'] : ['email'];
+        $rendered = [];
 
-        if (!empty($fieldHtml) && \strlen($fieldHtml) >= 5) {
-            // Use the custom layout template from plugin params
-            $html = $fieldHtml;
+        foreach ($fields as $field) {
+            $namekey = $field->field_namekey;
 
-            foreach ($fields as $field) {
-                $namekey = $field->field_namekey;
-
-                if ($disableName && \in_array($namekey, ['first_name', 'last_name'], true)) {
-                    $html = str_replace('[' . $namekey . ']', '', $html);
-                    continue;
-                }
-
-                if ($namekey === 'email') {
-                    $html = str_replace('[' . $namekey . ']', '', $html);
-                    continue;
-                }
-
-                $value    = $sessionData[$namekey] ?? ($address?->$namekey ?? '');
-                $rendered = CustomFieldHelper::renderField($field, (string) $value, [
-                    'id' => $namekey,
-                ]);
-
-                // Wrap field name for form submission as j2reg[field_name]
-                $rendered = $this->wrapFieldNames($rendered, $namekey);
-                $html     = str_replace('[' . $namekey . ']', $rendered, $html);
+            if (\in_array($namekey, $skip, true)) {
+                continue;
             }
 
-            // Remove any unprocessed placeholders
-            $html = preg_replace('/\[[\w]+\]/', '', $html);
-        } else {
-            $fieldsHtml = '';
-
-            foreach ($fields as $field) {
-                $namekey = $field->field_namekey;
-
-                if ($disableName && \in_array($namekey, ['first_name', 'last_name'], true)) {
-                    continue;
-                }
-
-                if ($namekey === 'email') {
-                    continue;
-                }
-
-                $value    = $sessionData[$namekey] ?? ($address?->$namekey ?? '');
-                $rendered = CustomFieldHelper::renderField($field, (string) $value, [
-                    'id' => $namekey,
-                ]);
-                $fieldsHtml .= $this->wrapFieldNames($rendered, $namekey);
-            }
-
-            $html = '<div class="row">' . $fieldsHtml . '</div>';
+            $value              = $sessionData[$namekey] ?? ($address?->$namekey ?? '');
+            $rendered[$namekey] = $this->wrapFieldNames(
+                CustomFieldHelper::renderField($field, \is_scalar($value) ? (string) $value : '', ['id' => $namekey]),
+                $namekey
+            );
         }
+
+        // One pass over the custom layout, so rendered fields are never searched for placeholders.
+        $html = \strlen($fieldHtml) >= 5
+            ? preg_replace_callback('/\[(\w+)\]/', static fn (array $match): string => $rendered[$match[1]] ?? '', $fieldHtml)
+            : '<div class="row">' . implode('', $rendered) . '</div>';
 
         // Wrap in container with address ID hidden field. The data attributes drive the shared
         // country/zone cascade in media/com_j2commerce/js/site/j2commerce-countryzone.js.
@@ -333,14 +330,11 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         );
     }
 
-    /** Infer first/last name from Joomla form name field when disable_name is on. */
-    private function inferNameFromJoomlaFields(array $j2Fields): array
+    /** Infer first/last name from the saved user's name when disable_name is on. */
+    private function inferNameFromUser(array $j2Fields, array $user): array
     {
-        $app       = $this->getApplication();
-        $joomForm  = $app->getInput()->get('jform', [], 'ARRAY');
-
-        $name  = $joomForm['name'] ?? ($joomForm['username'] ?? '');
-        $parts = explode(' ', trim($name), 2);
+        $name  = trim($this->cleanFieldMap(['name' => $user['name'] ?? ($user['username'] ?? '')])['name']);
+        $parts = explode(' ', $name, 2);
 
         $j2Fields['first_name'] = $parts[0] ?: $name;
         $j2Fields['last_name']  = $parts[1] ?? ($parts[0] ?: $name);
