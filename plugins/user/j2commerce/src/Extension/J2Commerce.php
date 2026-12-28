@@ -22,6 +22,7 @@ use Joomla\CMS\Factory;
 use Joomla\CMS\Filter\InputFilter;
 use Joomla\CMS\Form\Form;
 use Joomla\CMS\Language\Text;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\Plugin\CMSPlugin;
 use Joomla\CMS\Router\Route;
 use Joomla\CMS\Session\Session;
@@ -201,22 +202,25 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
         $disableName = (int) $this->params->get('disable_name', 0);
         $fieldHtml   = (string) $this->params->get('field_html', '');
 
-        // Load existing address for admin edit
-        $userId  = 0;
-        $address = null;
+        $address     = null;
+        $sessionData = [];
 
         $app = $this->getApplication();
 
         if ($app->isClient('administrator')) {
             $userId = $app->getInput()->getInt('id', 0);
-        }
 
-        if ($userId > 0) {
-            $address = $this->loadAddressByUser($userId);
-        }
+            if ($userId > 0) {
+                if (!$this->canEditUser($userId)) {
+                    return;
+                }
 
-        // Check session for previously submitted data (AJAX validation round-trip)
-        $sessionData = $app->getSession()->get('j2commerce.userregister', []);
+                $address = $this->loadAddressByUser($userId);
+            }
+        } else {
+            // Only registration reads the values onAjaxJ2commerce() stored
+            $sessionData = $app->getSession()->get('j2commerce.userregister', []);
+        }
 
         // Build the HTML using CustomFieldHelper
         $html = $this->buildFieldsHtml($fields, $address, $sessionData, $fieldHtml, $disableName);
@@ -424,8 +428,29 @@ class J2Commerce extends CMSPlugin implements SubscriberInterface
 
             return true;
         } catch (\Throwable $e) {
+            $reason = preg_replace('/\s+/', ' ', $e->getMessage());
+            Log::add('plg_user_j2commerce address save failed for user ' . $userId . ': ' . $reason, Log::ERROR, 'com_j2commerce');
+
             return false;
         }
+    }
+
+    /** Same rule as the com_users user form: your own account, or core.edit, and only a Super User edits a Super User. */
+    private function canEditUser(int $userId): bool
+    {
+        $actor = $this->getApplication()->getIdentity();
+
+        if (!$actor) {
+            return false;
+        }
+
+        $user = Factory::getContainer()->get(UserFactoryInterface::class)->loadUserById($userId);
+
+        if ($user->authorise('core.admin') && !$actor->authorise('core.admin')) {
+            return false;
+        }
+
+        return (int) $actor->id === $userId || $actor->authorise('core.edit', 'com_users');
     }
 
     private function loadAddressByUser(int $userId): ?object
