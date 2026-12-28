@@ -108,14 +108,16 @@ final class PaypaltestbuttonsField extends FormField
         if (!btn) return;
         e.preventDefault();
         var task = btn.getAttribute('data-paypal-test');
-        var url = baseUrl + '&task=' + encodeURIComponent(task) + '&' + encodeURIComponent(token) + '=1';
+        const url = baseUrl + '&task=' + encodeURIComponent(task);
+        const body = new URLSearchParams();
+        body.set(token, '1');
         if (task === 'testCheckStatus' || task === 'testCancel') {
             var v = (subInput.value || '').trim();
             if (!v) { show(task, {ok:false, error:'Fill PayPal Subscription ID first'}); return; }
-            url += '&paypal_subscription_id=' + encodeURIComponent(v);
+            body.set('paypal_subscription_id', v);
         }
         btn.disabled = true;
-        fetch(url, {credentials:'same-origin', headers:{'Accept':'application/json'}})
+        fetch(url, {method:'POST', body:body, credentials:'same-origin', headers:{'Accept':'application/json'}})
             .then(function(r){ return r.json(); })
             .then(function(json){
                 // com_ajax wraps plugin output in {success, message, data}.

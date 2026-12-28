@@ -20,6 +20,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderHistoryHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderTransactionHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\RedemptionHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\TableSaveHelper;
 use J2Commerce\Plugin\J2Commerce\PaymentPaypal\Helper\PayPalCurrencyHelper;
 use Joomla\CMS\Factory;
@@ -35,6 +36,8 @@ final class PayPalWebhooks
     private const EVENT_NAMESPACE = 'paypal';
     private const EVENT_RESOURCE  = 'paypal_webhook_events';
     private const EVENT_METAKEY   = 'webhook_event_id';
+    private const SALE_RESOURCE   = 'paypal_renewal_sales';
+    private const SALE_METAKEY    = 'sale_id';
 
     /** Every event type handleEvent() acts on; the plugin form lists them for the merchant to subscribe to. */
     public const HANDLED_EVENTS = [
@@ -55,12 +58,17 @@ final class PayPalWebhooks
         'PAYMENT.SALE.REFUNDED',
     ];
 
-    /** @param \Closure(string, string): array<string, mixed> $captureApprovedOrder checkout capture: (PayPal order id, local order_id) */
+    /**
+     * @param \Closure(string, string): array<string, mixed> $captureApprovedOrder checkout capture: (PayPal order id, local order_id)
+     * @param (\Closure(string, string, array{id: string, amount: float, currency: string}): array<string, mixed>)|null $settleSubscriptionOrder
+     *        subscription checkout settlement: (local order_id, PayPal subscription id, the completed sale)
+     */
     public function __construct(
         private PayPalClient $client,
         private string $webhookId,
         private DatabaseInterface $db,
-        private \Closure $captureApprovedOrder
+        private \Closure $captureApprovedOrder,
+        private ?\Closure $settleSubscriptionOrder = null
     ) {
     }
 
@@ -115,12 +123,12 @@ final class PayPalWebhooks
                 'CUSTOMER.DISPUTE.CREATED'            => $this->handleDisputeCreated($event, $params),
                 'CUSTOMER.DISPUTE.RESOLVED'           => $this->handleDisputeResolved($event, $params),
                 'BILLING.SUBSCRIPTION.ACTIVATED'      => $this->handleSubscriptionActivated($event, $params),
-                'BILLING.SUBSCRIPTION.CANCELLED'      => $this->handleSubscriptionStatusChange($event, 'canceled'),
-                'BILLING.SUBSCRIPTION.SUSPENDED'      => $this->handleSubscriptionStatusChange($event, 'pending'),
-                'BILLING.SUBSCRIPTION.EXPIRED'        => $this->handleSubscriptionStatusChange($event, 'expired'),
-                'PAYMENT.SALE.COMPLETED'              => $this->handleSubscriptionRenewalSuccess($event),
+                'BILLING.SUBSCRIPTION.CANCELLED'      => $this->handleSubscriptionStatusChange($event, 'canceled', $params),
+                'BILLING.SUBSCRIPTION.SUSPENDED'      => $this->handleSubscriptionStatusChange($event, 'pending', $params),
+                'BILLING.SUBSCRIPTION.EXPIRED'        => $this->handleSubscriptionStatusChange($event, 'expired', $params),
+                'PAYMENT.SALE.COMPLETED'              => $this->handleSubscriptionRenewalSuccess($event, $params),
                 'PAYMENT.SALE.REFUNDED'               => $this->handleSaleRefunded($event, $params),
-                'BILLING.SUBSCRIPTION.PAYMENT.FAILED' => $this->handleSubscriptionRenewalFailed($event),
+                'BILLING.SUBSCRIPTION.PAYMENT.FAILED' => $this->handleSubscriptionRenewalFailed($event, $params),
                 default                               => ['status' => 200, 'message' => 'Event type not handled: ' . $event['event_type']],
             };
 
@@ -228,13 +236,14 @@ final class PayPalWebhooks
      * @param array<string, mixed> $event
      * @return array{status: int, message: string}
      */
-    private function handleSubscriptionStatusChange(array $event, string $newStatus): array
+    private function handleSubscriptionStatusChange(array $event, string $newStatus, Registry $params): array
     {
         $paypalSubId  = (string) ($event['resource']['id'] ?? '');
         $subscription = $this->loadLocalSubscriptionByPayPalId($paypalSubId);
 
         if ($subscription === null) {
-            return ['status' => 404, 'message' => 'Local subscription not found for ' . $paypalSubId];
+            return $this->noteUnpaidCheckoutOrder($paypalSubId, $params, \in_array($newStatus, ['canceled', 'expired'], true))
+                ?? ['status' => 404, 'message' => 'Local subscription not found for ' . $paypalSubId];
         }
 
         Factory::getApplication()->getDispatcher()->dispatch(
@@ -252,7 +261,7 @@ final class PayPalWebhooks
      * @param array<string, mixed> $event
      * @return array{status: int, message: string}
      */
-    private function handleSubscriptionRenewalSuccess(array $event): array
+    private function handleSubscriptionRenewalSuccess(array $event, Registry $params): array
     {
         $resource    = $event['resource'] ?? [];
         $paypalSubId = (string) ($resource['billing_agreement_id'] ?? '');
@@ -265,7 +274,57 @@ final class PayPalWebhooks
         $subscription = $this->loadLocalSubscriptionByPayPalId($paypalSubId);
 
         if ($subscription === null) {
+            // No local subscription yet: this may be the first payment of a checkout order still awaiting it.
+            $settled = $this->settleCheckoutOrder($paypalSubId, $resource, $params);
+
+            if ($settled !== null) {
+                return $settled;
+            }
+
+            // A sale already on an order's ledger was recorded when that order was approved.
+            $saleId = (string) ($resource['id'] ?? '');
+
+            if ($saleId !== '' && $this->isSaleOnLedger($saleId)) {
+                return ['status' => 200, 'message' => 'Sale already recorded'];
+            }
+
             return ['status' => 404, 'message' => 'Local subscription not found for ' . $paypalSubId];
+        }
+
+        $saleId = (string) ($resource['id'] ?? '');
+
+        if ($saleId === '' || strtolower((string) ($resource['state'] ?? '')) !== 'completed') {
+            return ['status' => 200, 'message' => 'Sale not completed; nothing recorded'];
+        }
+
+        // One request at a time per sale, shared with the checkout approval that may record the same sale.
+        $locks = RedemptionHelper::acquireLocks(['ps:' . md5($saleId)]);
+
+        if ($locks === null) {
+            return ['status' => 503, 'message' => 'Sale is being handled; retry'];
+        }
+
+        try {
+            return $this->applySubscriptionSale($subscription, $paypalSubId, $resource);
+        } finally {
+            RedemptionHelper::releaseLocks($locks);
+        }
+    }
+
+    /**
+     * A completed sale on a subscription this store has linked: the first cycle's sale goes on the
+     * checkout order, any later one advances the schedule once. Runs under the sale's lock.
+     *
+     * @param array<string, mixed> $resource
+     * @return array{status: int, message: string}
+     */
+    private function applySubscriptionSale(\stdClass $subscription, string $paypalSubId, array $resource): array
+    {
+        $saleId = (string) ($resource['id'] ?? '');
+
+        // Counted before, or already on an order's ledger: this sale has been used.
+        if ($this->isSaleCounted($saleId) || $this->isSaleOnLedger($saleId)) {
+            return ['status' => 200, 'message' => 'Sale already recorded'];
         }
 
         // Compare the sale against the subscription before advancing the cycle, the way
@@ -320,7 +379,6 @@ final class PayPalWebhooks
         // The first cycle's sale is also announced here. It belongs to the checkout order and is no
         // renewal: approval already recorded it (or does so now when it posted late), and advancing the
         // cycle for it would bill-date the subscription one period ahead.
-        $saleId   = (string) ($resource['id'] ?? '');
         $parentPk = (int) ($parentOrder->j2commerce_order_id ?? 0);
         $charges  = array_column(OrderTransactionHelper::getCharges($parentPk), 'gateway_txn_id');
 
@@ -386,23 +444,76 @@ final class PayPalWebhooks
             'paypal_sale_id' => (string) ($resource['id'] ?? ''),
         ];
 
-        Factory::getApplication()->getDispatcher()->dispatch(
-            'onJ2CommerceSuccessRenewalPayment',
-            new Event('onJ2CommerceSuccessRenewalPayment', [
-                'subscription'      => $subscription,
-                'order'             => $renewalOrder,
-                'updateRenewalDate' => true,
-            ])
-        );
+        // Counted first: a listener that fails part-way must not let a second delivery advance the
+        // schedule again. The failure is logged with the sale so staff can check the subscription.
+        $this->recordCountedSale($saleId);
+
+        try {
+            Factory::getApplication()->getDispatcher()->dispatch(
+                'onJ2CommerceSuccessRenewalPayment',
+                new Event('onJ2CommerceSuccessRenewalPayment', [
+                    'subscription'      => $subscription,
+                    'order'             => $renewalOrder,
+                    'updateRenewalDate' => true,
+                ])
+            );
+        } catch (\Throwable $e) {
+            Factory::getApplication()->getLogger()->error(
+                'PayPal renewal sale counted but its follow-up failed; check the subscription schedule',
+                ['category' => 'j2commerce.paypal', 'subscription' => $subscription->id ?? '', 'sale' => $saleId]
+            );
+
+            throw $e;
+        }
 
         return ['status' => 200, 'message' => 'Subscription #' . $subscription->id . ' renewal recorded'];
+    }
+
+    /** Has this sale already advanced a subscription's schedule through the renewal notification? */
+    public function isSaleCounted(string $saleId): bool
+    {
+        $namespace = self::EVENT_NAMESPACE;
+        $resource  = self::SALE_RESOURCE;
+        $metakey   = self::SALE_METAKEY;
+        $query     = $this->db->getQuery(true)
+            ->select('COUNT(*)')
+            ->from($this->db->quoteName('#__j2commerce_metafields'))
+            ->where($this->db->quoteName('namespace') . ' = :ns')
+            ->where($this->db->quoteName('owner_resource') . ' = :res')
+            ->where($this->db->quoteName('metakey') . ' = :metakey')
+            ->where($this->db->quoteName('metavalue') . ' = :sale')
+            ->bind(':ns', $namespace)
+            ->bind(':res', $resource)
+            ->bind(':metakey', $metakey)
+            ->bind(':sale', $saleId);
+
+        return (int) $this->db->setQuery($query)->loadResult() > 0;
+    }
+
+    /** Kept for good, unlike event ids: a sale stays usable at PayPal long after its notification. */
+    public function recordCountedSale(string $saleId): void
+    {
+        $row = (object) [
+            'metakey'        => self::SALE_METAKEY,
+            'namespace'      => self::EVENT_NAMESPACE,
+            'scope'          => '',
+            'metavalue'      => $saleId,
+            'valuetype'      => 'string',
+            'description'    => '',
+            'owner_id'       => 0,
+            'owner_resource' => self::SALE_RESOURCE,
+            'created_at'     => date('Y-m-d H:i:s'),
+            'updated_at'     => date('Y-m-d H:i:s'),
+        ];
+
+        $this->db->insertObject('#__j2commerce_metafields', $row);
     }
 
     /**
      * @param array<string, mixed> $event
      * @return array{status: int, message: string}
      */
-    private function handleSubscriptionRenewalFailed(array $event): array
+    private function handleSubscriptionRenewalFailed(array $event, Registry $params): array
     {
         $resource    = $event['resource'] ?? [];
         $paypalSubId = (string) ($resource['id'] ?? '');
@@ -410,7 +521,8 @@ final class PayPalWebhooks
         $subscription = $this->loadLocalSubscriptionByPayPalId($paypalSubId);
 
         if ($subscription === null) {
-            return ['status' => 404, 'message' => 'Local subscription not found for ' . $paypalSubId];
+            return $this->noteUnpaidCheckoutOrder($paypalSubId, $params, false)
+                ?? ['status' => 404, 'message' => 'Local subscription not found for ' . $paypalSubId];
         }
 
         $renewalOrder = (object) [
@@ -428,6 +540,154 @@ final class PayPalWebhooks
         );
 
         return ['status' => 200, 'message' => 'Subscription #' . $subscription->id . ' renewal failure recorded'];
+    }
+
+    /**
+     * Settles a subscription checkout order from the completed sale PayPal announces for it.
+     * Null when the sale is not completed or no order still awaits payment on this subscription.
+     *
+     * @param array<string, mixed> $resource
+     * @return array{status: int, message: string}|null
+     */
+    private function settleCheckoutOrder(string $paypalSubId, array $resource, Registry $params): ?array
+    {
+        if (
+            $this->settleSubscriptionOrder === null
+            || (string) ($resource['id'] ?? '') === ''
+            || strtolower((string) ($resource['state'] ?? '')) !== 'completed'
+        ) {
+            return null;
+        }
+
+        $order = $this->loadOrderAwaitingSubscriptionPayment($paypalSubId, $params);
+
+        if ($order === null) {
+            return null;
+        }
+
+        // A held order's cart was emptied when the buyer approved; anything in it now is a later cart.
+        $emptyCart = strtoupper((string) ($order->transaction_status ?? '')) !== 'PENDING';
+
+        $result = ($this->settleSubscriptionOrder)((string) $order->order_id, $paypalSubId, [
+            'id'       => (string) ($resource['id'] ?? ''),
+            'amount'   => (float) ($resource['amount']['total'] ?? 0),
+            'currency' => strtoupper(trim((string) ($resource['amount']['currency'] ?? ''))),
+        ]);
+
+        if (!empty($result['success'])) {
+            if (($result['send_emails'] ?? true) !== false) {
+                $this->sendOrderEmails((string) $order->order_id, true);
+            }
+
+            // The buyer is not on this request, so their cart would otherwise survive the purchase.
+            if ($emptyCart) {
+                CartHelper::emptyCart((string) $order->order_id);
+            }
+
+            return ['status' => 200, 'message' => 'Subscription order settled'];
+        }
+
+        // PayPal has billed, so the cart must not be bought again while the order is held.
+        if ($emptyCart && (!empty($result['review']) || !empty($result['pending']))) {
+            CartHelper::emptyCart((string) $order->order_id);
+        }
+
+        // Held for staff with the sale recorded: delivering it again would change nothing.
+        if (!empty($result['review']) && empty($result['transient'])) {
+            return ['status' => 200, 'message' => 'Payment held for review'];
+        }
+
+        if (!empty($result['pending']) || !empty($result['transient'])) {
+            return ['status' => 503, 'message' => 'Settlement not completed; retry'];
+        }
+
+        return ['status' => 200, 'message' => 'Sale not applied; order left awaiting payment'];
+    }
+
+    /**
+     * Records that PayPal did not collect the first payment of a checkout order still awaiting it;
+     * a closed subscription also lifts the hold. Null when there is no such order.
+     *
+     * @return array{status: int, message: string}|null
+     */
+    private function noteUnpaidCheckoutOrder(string $paypalSubId, Registry $params, bool $closed): ?array
+    {
+        $order = $this->loadOrderAwaitingSubscriptionPayment($paypalSubId, $params);
+
+        if ($order === null) {
+            return null;
+        }
+
+        $orderPk = (int) $order->j2commerce_order_id;
+
+        // A payment on record means PayPal did collect: the order is with staff and is not called unpaid.
+        if (
+            !empty(PayPalOrderStates::details((string) ($order->transaction_details ?? ''))['payment_under_review'])
+            || OrderTransactionHelper::getCharges($orderPk) !== []
+        ) {
+            return ['status' => 200, 'message' => 'Checkout order has a recorded payment; left for review'];
+        }
+
+        // PayPal has stopped collecting for good, so the hold is lifted and the buyer can pay the order again.
+        if ($closed) {
+            $failed  = 'FAILED';
+            $pending = 'PENDING';
+            $query   = $this->db->getQuery(true)
+                ->update($this->db->quoteName('#__j2commerce_orders'))
+                ->set($this->db->quoteName('transaction_status') . ' = :failed')
+                ->where($this->db->quoteName('j2commerce_order_id') . ' = :pk')
+                ->where($this->db->quoteName('transaction_id') . ' = :sub_id')
+                ->where($this->db->quoteName('transaction_status') . ' = :pending')
+                ->whereIn($this->db->quoteName('order_state_id'), PayPalOrderStates::awaitingStateIds($params))
+                ->bind(':failed', $failed)
+                ->bind(':pk', $orderPk, ParameterType::INTEGER)
+                ->bind(':sub_id', $paypalSubId)
+                ->bind(':pending', $pending);
+            $this->db->setQuery($query)->execute();
+        }
+
+        PayPalOrderStates::addHistoryOnce(
+            $this->db,
+            $order,
+            Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_SUBSCRIPTION_FIRST_PAYMENT_NOT_RECEIVED', $paypalSubId)
+        );
+
+        return ['status' => 200, 'message' => 'Unpaid checkout order noted'];
+    }
+
+    /** The checkout order created for this PayPal subscription, while it still awaits payment. */
+    private function loadOrderAwaitingSubscriptionPayment(string $paypalSubId, Registry $params): ?\stdClass
+    {
+        $awaiting = PayPalOrderStates::awaitingStateIds($params);
+
+        // PayPal subscription ids are "I-" plus capitals and digits. LIKE only narrows; the decoded id decides.
+        if ($awaiting === [] || preg_match('/^I-[A-Z0-9]{6,40}$/', $paypalSubId) !== 1) {
+            return null;
+        }
+
+        $like  = '%' . $paypalSubId . '%';
+        $query = $this->db->getQuery(true)
+            ->select($this->db->quoteName(['j2commerce_order_id', 'order_id', 'order_state_id', 'order_refund', 'transaction_status', 'transaction_details']))
+            ->from($this->db->quoteName('#__j2commerce_orders'))
+            ->where($this->db->quoteName('transaction_details') . ' LIKE :sub_id')
+            ->whereIn($this->db->quoteName('order_state_id'), $awaiting)
+            ->order($this->db->quoteName('j2commerce_order_id') . ' DESC')
+            ->bind(':sub_id', $like);
+
+        foreach ($this->db->setQuery($query, 0, 5)->loadObjectList() as $order) {
+            $bound = (string) (PayPalOrderStates::details((string) ($order->transaction_details ?? ''))['paypal_subscription_id'] ?? '');
+
+            // A completed payment record is a paid order, or a copy made from one: neither awaits a first payment.
+            if (strtoupper((string) ($order->transaction_status ?? '')) === 'COMPLETED') {
+                continue;
+            }
+
+            if ($bound !== '' && hash_equals($bound, $paypalSubId) && (float) ($order->order_refund ?? 0) <= 0) {
+                return $order;
+            }
+        }
+
+        return null;
     }
 
     public function isAlreadyProcessed(string $eventId): bool
@@ -1042,6 +1302,20 @@ final class PayPalWebhooks
             ],
             'supplementary_data' => ['related_ids' => ['capture_id' => $saleId]],
         ], $params);
+    }
+
+    private function isSaleOnLedger(string $saleId): bool
+    {
+        $plugin = 'payment_paypal';
+        $query  = $this->db->getQuery(true)
+            ->select('COUNT(*)')
+            ->from($this->db->quoteName('#__j2commerce_ordertransactions'))
+            ->where($this->db->quoteName('gateway_txn_id') . ' = :sale')
+            ->where($this->db->quoteName('plugin') . ' = :plugin')
+            ->bind(':sale', $saleId)
+            ->bind(':plugin', $plugin);
+
+        return (int) $this->db->setQuery($query)->loadResult() > 0;
     }
 
     /** The order whose ledger charged this sale, else the one whose transaction id it is. */

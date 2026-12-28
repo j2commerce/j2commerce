@@ -115,7 +115,8 @@
                 />
                 <field
                     name="client_secret"
-                    type="text"
+                    type="password"
+                    autocomplete="off"
                     size="70"
                     label="PLG_J2COMMERCE_PAYMENT_PAYPAL_CLIENT_SECRET"
                     description="PLG_J2COMMERCE_PAYMENT_PAYPAL_CLIENT_SECRET_DESC"
@@ -132,7 +133,8 @@
                 />
                 <field
                     name="sandbox_client_secret"
-                    type="text"
+                    type="password"
+                    autocomplete="off"
                     size="70"
                     label="PLG_J2COMMERCE_PAYMENT_PAYPAL_SANDBOX_CLIENT_SECRET"
                     description="PLG_J2COMMERCE_PAYMENT_PAYPAL_SANDBOX_CLIENT_SECRET_DESC"
@@ -180,14 +182,16 @@
                 />
                 <field
                     name="api_password"
-                    type="text"
+                    type="password"
+                    autocomplete="off"
                     size="70"
                     label="PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_API_PASSWORD"
                     description="PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_API_PASSWORD_DESC"
                 />
                 <field
                     name="api_signature"
-                    type="text"
+                    type="password"
+                    autocomplete="off"
                     size="70"
                     label="PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_API_SIGNATURE"
                     description="PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_API_SIGNATURE_DESC"
@@ -204,14 +208,16 @@
                 />
                 <field
                     name="sandbox_api_password"
-                    type="text"
+                    type="password"
+                    autocomplete="off"
                     size="70"
                     label="PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_SANDBOX_API_PASSWORD"
                     description="PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_SANDBOX_API_PASSWORD_DESC"
                 />
                 <field
                     name="sandbox_api_signature"
-                    type="text"
+                    type="password"
+                    autocomplete="off"
                     size="70"
                     label="PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_SANDBOX_API_SIGNATURE"
                     description="PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_SANDBOX_API_SIGNATURE_DESC"
