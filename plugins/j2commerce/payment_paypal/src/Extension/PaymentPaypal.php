@@ -1732,7 +1732,8 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             // Same rule as the Orders API leg and the express checkout: only a completed payment confirms the order.
             $paymentStatus = (string) ($response['PAYMENTSTATUS'] ?? '');
 
-            if (!\in_array($paymentStatus, ['Completed', 'Completed-Funds-Held'], true)) {
+            // An accepted charge PayPal gave no payment id for cannot be stored as paid either.
+            if ($transId === '' || !\in_array($paymentStatus, ['Completed', 'Completed-Funds-Held'], true)) {
                 return $this->holdNvpRenewal($source === $orderTable ? $orderTable : null, $transId, $paymentStatus, $response, $currencyCode);
             }
 
@@ -1797,8 +1798,17 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         }
 
         // Only a status naming a refusal is a decline, as recordUnsettledPayment() reads it.
-        if ($transId === '' || \in_array(strtoupper($paymentStatus), ['DENIED', 'DECLINED', 'FAILED', 'EXPIRED', 'VOIDED'], true)) {
+        if (\in_array(strtoupper($paymentStatus), ['DENIED', 'DECLINED', 'FAILED', 'EXPIRED', 'VOIDED'], true)) {
             return ['failed', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), $extra];
+        }
+
+        // PayPal accepted the charge without naming the payment: the order keeps its mark and the
+        // renewal stays held until staff check the payment in PayPal.
+        if ($transId === '') {
+            $this->log('NVP renewal for order ' . $orderTable->order_id . ' was accepted without a payment id (' . $paymentStatus . ')', Log::ERROR);
+            PayPalOrderStates::addHistoryOnce($this->getDatabase(), $orderTable, Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_NO_PAYMENT_ID'));
+
+            return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), $extra];
         }
 
         // PayPal may still collect this payment, so it goes on the ledger before the hold, as the Orders API leg does.
