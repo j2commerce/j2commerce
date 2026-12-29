@@ -35,6 +35,7 @@ use J2Commerce\Component\J2commerce\Site\Helper\CheckoutStepsHelper;
 use J2Commerce\Component\J2commerce\Site\Helper\CheckoutStepStateHelper;
 use J2Commerce\Component\J2commerce\Site\Helper\RouteHelper;
 use J2Commerce\Component\J2commerce\Site\Service\CheckoutPlacementService;
+use J2Commerce\Component\J2commerce\Site\Service\PlacementResult;
 use Joomla\CMS\Application\ApplicationHelper;
 use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Event\Model\PrepareFormEvent;
@@ -1929,7 +1930,7 @@ class CheckoutController extends BaseController
 
         if (!$errors && $order) {
             try {
-                $placed = $placement->placeOrder($order, $orderpaymentType, $showPayment);
+                $placed = $this->placeCartOrder($placement, $order, $orderpaymentType, $showPayment);
 
                 if ($placed->errors) {
                     $errors = array_merge($errors, $placed->errors);
@@ -1992,6 +1993,31 @@ class CheckoutController extends BaseController
             'termsText'        => Text::_((string) J2CommerceHelper::config()->get('termstext', '')),
             'showCustomerNote' => (int) J2CommerceHelper::config()->get('show_customer_note', 1) === 1,
         ]);
+    }
+
+    /** Places the order. One whose payment ended on a page without a result is asked about first, and never reused. */
+    private function placeCartOrder(CheckoutPlacementService $placement, CartOrder $order, string $orderpaymentType, bool $showPayment): PlacementResult
+    {
+        $unsettled = (string) $this->app->getUserState('j2commerce.unsettled_order_id', '');
+
+        if ($unsettled === '' || (string) $this->app->getUserState('j2commerce.order_id', '') !== '') {
+            return $placement->placeOrder($order, $orderpaymentType, $showPayment);
+        }
+
+        $this->app->setUserState('j2commerce.order_id', $unsettled);
+        // Without the recorded purchase, the row is not offered for payment again.
+        $this->app->setUserState('j2commerce.order_fingerprint', null);
+
+        try {
+            return $placement->placeOrder($order, $orderpaymentType, $showPayment);
+        } finally {
+            // No new order was saved: the question is asked again next time, and no other request may use this one.
+            if ((string) $this->app->getUserState('j2commerce.order_id', '') === $unsettled) {
+                $this->app->setUserState('j2commerce.order_id', null);
+            } else {
+                $this->app->setUserState('j2commerce.unsettled_order_id', null);
+            }
+        }
     }
 
     public function confirmPayment(): void
@@ -2602,6 +2628,17 @@ class CheckoutController extends BaseController
         // Clear order IDs from session (no longer needed)
         $this->app->setUserState('j2commerce.order_id', null);
         $this->app->setUserState('j2commerce.orderpayment_id', null);
+
+        // A payment can end on a page, such as "your payment is pending", while its result is still open at the
+        // gateway. Kept under a name of its own that only placeCartOrder() reads, so nothing can pay this order again.
+        $isUnsettled = $orderpaymentType !== ''
+            && $finalizedOrderId !== ''
+            && !$rePrimed
+            && !$wasContextActivated
+            && !$transactionSettled
+            && OrderStatusHelper::getType($orderStateNow) === OrderStatusHelper::TYPE_NEW;
+
+        $this->app->setUserState('j2commerce.unsettled_order_id', $isUnsettled ? $finalizedOrderId : null);
 
         // Teardown checkout context only when payment completed. Off-site failure/
         // cancel returns leave the order in a non-placed state ($orderPlaced false) —
