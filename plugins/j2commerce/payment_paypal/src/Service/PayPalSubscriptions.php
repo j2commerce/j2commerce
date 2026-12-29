@@ -339,6 +339,18 @@ final class PayPalSubscriptions
             ];
         }
 
+        // Accepted, but not a completed payment PayPal names yet: the renewal is held, never
+        // counted as paid or refused on this answer.
+        if ($statusCode < 300 && ($saleId === '' || $saleStatus !== 'COMPLETED')) {
+            return [
+                'status'           => 'no_response',
+                'gateway_response' => $captured['body'] ?? [],
+                'transaction_id'   => $saleId,
+                'accepted'         => true,
+                'error'            => 'PayPal capture accepted without a completed payment',
+            ];
+        }
+
         if ($statusCode >= 200 && $statusCode < 300) {
             return [
                 'status'           => 'success',
