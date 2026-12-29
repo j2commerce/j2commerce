@@ -16,6 +16,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Model;
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\InvoiceHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\OrderPaymentHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\PaymentRuleHelper;
 use Joomla\CMS\Component\ComponentHelper;
@@ -902,7 +903,8 @@ class OrdersModel extends ListModel
      * Cancel unpaid orders that have exceeded the hold duration.
      *
      * Orders awaiting payment — the open and new lifecycle types — that haven't been
-     * modified within the configured hold_stock duration will be cancelled.
+     * modified within the configured hold_stock duration will be cancelled. One that holds
+     * an authorized or taken payment stays: its money waits for a capture, not for the shopper.
      *
      * @return  int  Number of orders cancelled.
      */
@@ -961,7 +963,7 @@ class OrdersModel extends ListModel
             ->bind(':parked', $parkedMarker);
 
         $db->setQuery($query);
-        $unpaidOrders = $db->loadColumn();
+        $unpaidOrders = $this->withoutHeldPayments(array_map('intval', $db->loadColumn()));
 
         if (empty($unpaidOrders)) {
             return 0;
@@ -991,6 +993,37 @@ class OrdersModel extends ListModel
         }
 
         return $cancelledCount;
+    }
+
+    /**
+     * @param   int[]  $orderPks
+     *
+     * @return  int[]
+     */
+    private function withoutHeldPayments(array $orderPks): array
+    {
+        $unpaid = [];
+
+        // In parts: a store can have a long backlog, and one query takes a limited number of values.
+        foreach (array_chunk($orderPks, 1000) as $part) {
+            $summaries = OrderPaymentHelper::summaryForMany($part);
+
+            foreach ($part as $pk) {
+                if (!isset($summaries[$pk]) || !self::holdsPayment($summaries[$pk])) {
+                    $unpaid[] = $pk;
+                }
+            }
+        }
+
+        return $unpaid;
+    }
+
+    /** An abandoned order with nothing to pay reads as paid too, but holds no money and shows no payment evidence. */
+    private static function holdsPayment(array $summary): bool
+    {
+        return $summary['net'] > 0.0
+            || (\in_array($summary['evidence'], ['ledger', 'transaction_status'], true)
+                && \in_array($summary['state'], [OrderPaymentHelper::STATE_AUTHORIZED, OrderPaymentHelper::STATE_PAID], true));
     }
 
     public function getPendingCount(): int
