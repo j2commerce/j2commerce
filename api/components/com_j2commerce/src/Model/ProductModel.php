@@ -27,6 +27,7 @@ use J2Commerce\Component\J2commerce\Administrator\Table\ProductimageTable;
 use Joomla\CMS\Access\Exception\NotAllowed;
 use Joomla\CMS\Application\ApplicationHelper;
 use Joomla\CMS\Application\CMSApplicationInterface;
+use Joomla\CMS\Component\ComponentHelper;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\Form;
 use Joomla\CMS\Helper\TagsHelper;
@@ -117,10 +118,23 @@ class ProductModel extends AdminProductModel
                 throw ProductApiException::single(400, '/' . $column, 'must be an object.');
             }
 
-            $merged[$column] = array_replace(\is_array($old) ? $old : [], $new ?? []);
+            $merged[$column] = array_replace(\is_array($old) ? $old : [], $this->filterMarkup($new ?? []));
         }
 
         return $merged;
+    }
+
+    /** Text that holds markup passes the site's text filters for the user's groups, as in the admin product form. */
+    private function filterMarkup(array $values): array
+    {
+        array_walk_recursive($values, static function (mixed &$value): void {
+            // The filter would cut plain text such as "Size < 10 cm". A {code} can remove characters, so it gets no exception.
+            if (\is_string($value) && str_contains($value, '<') && preg_match('~<[^\s\d=]|\{~', $value)) {
+                $value = ComponentHelper::filterText($value);
+            }
+        });
+
+        return $values;
     }
 
     /** A `variants` document (`{upsert: [...], delete: [...]}`) on its own, for the products/:id/variants routes. */
