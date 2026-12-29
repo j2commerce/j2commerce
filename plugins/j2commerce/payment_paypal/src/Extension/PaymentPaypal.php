@@ -357,16 +357,20 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
 
     /**
      * Records a new PayPal reference on the order by writing transaction_details alone, and only
-     * while the order still awaits payment and nothing settles it. The row was loaded before a
-     * PayPal round-trip; storing all of it could put a payment settled meanwhile back to awaiting.
+     * while the order still awaits payment (any status for the agreement mark) and nothing settles
+     * it. The row was loaded before a PayPal round-trip; storing all of it could put a payment
+     * settled meanwhile back to awaiting.
      *
      * @param array<string, mixed> $keys
      */
     private function bindPayPalReference(object $orderTable, array $keys, string $forVault = '', ?int $ifAttempt = null): bool
     {
         $awaiting = PayPalOrderStates::awaitingStateIds($this->params);
+        // The agreement mark only guards the charge against a second request, so it is written
+        // whatever status the renewal order holds.
+        $anyState = $forVault === self::LEGACY_ROUTE;
 
-        if ($awaiting === []) {
+        if ($awaiting === [] && !$anyState) {
             return false;
         }
 
@@ -430,13 +434,16 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             ->update($db->quoteName('#__j2commerce_orders'))
             ->set($db->quoteName('transaction_details') . ' = :details')
             ->where($db->quoteName('j2commerce_order_id') . ' = :pk')
-            ->whereIn($db->quoteName('order_state_id'), $awaiting)
             ->where($detailsCol . ' = :current')
             ->where('NOT (' . $statusCol . ' = :pending AND ' . $idCol . ' <> ' . $empty . ')')
             ->bind(':details', $details)
             ->bind(':pk', $orderPk, ParameterType::INTEGER)
             ->bind(':current', $current)
             ->bind(':pending', $pending);
+
+        if (!$anyState) {
+            $query->whereIn($db->quoteName('order_state_id'), $awaiting);
+        }
 
         PayPalOrderStates::whereClaimable($db, $query);
         $db->setQuery($query)->execute();
@@ -1680,7 +1687,10 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                 return $this->holdNvpRenewal($source === $orderTable ? $orderTable : null, $transId, $paymentStatus, $response, $currencyCode);
             }
 
-            $this->finalizeRenewalOrder(
+            $advanced = false;
+
+            // PayPal has the money but the order does not show it: no period is added on this run.
+            if (!$this->finalizeRenewalOrder(
                 $order,
                 $transId,
                 (float) ($response['AMT'] ?? 0),
@@ -1691,16 +1701,25 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                     'reason_code'    => $response['REASONCODE'] ?? null,
                 ],
                 'renewal_nvp',
-                'NVP DoReferenceTransaction'
-            );
-            return ['success', null, ['transaction_id' => $transId, 'gateway_response' => $response]];
+                'NVP DoReferenceTransaction',
+                $advanced
+            )) {
+                return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), ['transaction_id' => $transId, 'gateway_response' => $response]];
+            }
+
+            return ['success', null, ['transaction_id' => $transId, 'gateway_response' => $response] + ($advanced ? ['schedule_advanced' => true] : [])];
         }
 
         $code = (string) ($response['L_ERRORCODE0'] ?? '');
 
-        // Per legacy J2Store: 10412 = duplicate INVNUM. Treat as no_response so
-        // the retry counter advances without flipping the sub to 'failed'.
-        if ($code === '10412') {
+        // No answer, an answer PayPal did not write, PayPal's own internal error (10001) or a
+        // duplicate invoice number (10412): a payment may exist, so the renewal is held and the
+        // order keeps its mark.
+        if (
+            \in_array($code, ['_TRANSPORT', '10001', '10412'], true)
+            || !\in_array(strtoupper((string) ($response['ACK'] ?? '')), ['FAILURE', 'FAILUREWITHWARNING'], true)
+            || (int) ($response['_http_status'] ?? 200) >= 500
+        ) {
             return ['no_response', PayPalNvpClient::getErrorMessage($response), ['gateway_response' => $response]];
         }
 
@@ -1879,14 +1898,13 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
         // An earlier agreement request for this order was never answered.
         $unanswered = !$vault && (string) ($held['legacy_charge_open'] ?? '') === $orderIdString;
 
-        // An order a checkout can still pay is not charged without the mark; one try is repeated,
-        // since the write only lands on details nobody changed meanwhile.
+        // An order on record is not charged without the mark; one try is repeated, since the write
+        // only lands on details nobody changed meanwhile.
         if (
             !$vault
             && $row !== null
             && !$this->bindPayPalReference($marked, ['legacy_charge_open' => $orderIdString], self::LEGACY_ROUTE)
             && !$this->bindPayPalReference($marked, ['legacy_charge_open' => $orderIdString], self::LEGACY_ROUTE)
-            && \in_array((int) $row->order_state_id, array_map('intval', PayPalOrderStates::awaitingStateIds($this->params)), true)
         ) {
             $this->log('Renewal held: order ' . $orderIdString . ' could not be marked for its charge', Log::WARNING);
 

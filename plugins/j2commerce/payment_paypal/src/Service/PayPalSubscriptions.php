@@ -261,9 +261,13 @@ final class PayPalSubscriptions
      */
     public function captureRenewalPayment(object $subscription, object $order, string $paypalSubscriptionId): array
     {
-        $details = $this->client->request('GET', '/v1/billing/subscriptions/' . urlencode($paypalSubscriptionId));
+        // Reading the subscription charges nothing, so a busy or failing answer is asked for again first.
+        $details = $this->client->requestWithRetry('GET', '/v1/billing/subscriptions/' . urlencode($paypalSubscriptionId));
 
-        if (($details['status'] ?? 0) === 0 || ($details['status'] ?? 0) >= 500) {
+        $lookup = (int) ($details['status'] ?? 0);
+
+        // Nothing has been sent yet: an answer that is no verdict on the subscription holds the renewal.
+        if ($lookup < 200 || ($lookup >= 300 && $lookup < 400) || \in_array($lookup, [408, 409, 429], true) || $lookup >= 500) {
             return [
                 'status'           => 'no_response',
                 'gateway_response' => $details['body'] ?? [],
@@ -308,11 +312,30 @@ final class PayPalSubscriptions
 
         $statusCode = (int) ($captured['status'] ?? 0);
 
-        if ($statusCode === 0 || ($statusCode >= 500 && $statusCode <= 599)) {
+        $saleId     = (string) ($captured['body']['id'] ?? '');
+        $saleStatus = strtoupper((string) ($captured['body']['status'] ?? ''));
+
+        // No answer, or an answer that is not PayPal's verdict on the payment: the money may have
+        // moved, so the renewal is held and never counted as refused.
+        if (
+            $statusCode < 200
+            || ($statusCode >= 300 && $statusCode < 400)
+            || \in_array($statusCode, [408, 409, 429], true)
+            || $statusCode >= 500
+            || !empty($captured['uncertain'])
+        ) {
             return [
                 'status'           => 'no_response',
                 'gateway_response' => $captured['body'] ?? [],
-                'error'            => 'PayPal capture endpoint unreachable',
+                'error'            => 'PayPal capture has no final answer',
+            ];
+        }
+
+        if ($statusCode < 300 && $saleStatus === 'DECLINED') {
+            return [
+                'status'           => 'failed',
+                'gateway_response' => $captured['body'] ?? [],
+                'error'            => 'PayPal capture declined',
             ];
         }
 
@@ -320,7 +343,7 @@ final class PayPalSubscriptions
             return [
                 'status'           => 'success',
                 'gateway_response' => $captured['body'] ?? [],
-                'transaction_id'   => (string) ($captured['body']['id'] ?? ''),
+                'transaction_id'   => $saleId,
             ];
         }
 
