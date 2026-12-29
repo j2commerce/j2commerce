@@ -14,6 +14,7 @@ namespace J2Commerce\Component\J2commerce\Administrator\Helper;
 
 use Joomla\CMS\Date\Date;
 use Joomla\CMS\Factory;
+use Joomla\CMS\HTML\HTMLHelper;
 use Joomla\CMS\Log\Log;
 use Joomla\Database\DatabaseInterface;
 use Joomla\Database\ParameterType;
@@ -156,7 +157,60 @@ final class OrderTransactionHelper
             throw new \InvalidArgumentException('A manual charge needs a positive amount.');
         }
 
+        self::takeOverEarlierPayment($orderId);
+
         return self::writeRow($orderId, 'manual', 'DEBIT', '', '', $amount, $currencyCode, $createdBy, $method, $reference, (string) $note, $receivedAt, $promote);
+    }
+
+    /**
+     * Once an order has a ledger row only the ledger counts, so a payment held only in the order's own columns is entered first, with what was refunded of it.
+     * A gateway charge keeps the order's transaction id, so a later report under that same id adds nothing.
+     */
+    private static function takeOverEarlierPayment(int $orderId): void
+    {
+        $order = self::hasLedger($orderId) ? null : self::fetchOrderRow($orderId);
+
+        if ($order === null) {
+            return;
+        }
+
+        [$captured, $refunded] = OrderPaymentHelper::legacyFigures($order);
+
+        if ($captured <= self::EPSILON) {
+            return;
+        }
+
+        $plugin   = (string) $order->orderpayment_type;
+        $currency = (string) $order->currency_code;
+        $offline  = \in_array($plugin, OrderRecordedPaymentHelper::OFFLINE_METHODS, true);
+        // Money taken without a gateway stays a manual entry, so Record Refund can return it.
+        $txnId    = $offline ? '' : ((string) $order->transaction_id ?: 'order-' . $orderId);
+        $refunded = min($captured, $refunded);
+        $db       = self::getDatabase();
+
+        $db->transactionStart(true);
+
+        try {
+            if ($offline) {
+                // A received date is stored as the day staff see, like the date entered in Record Payment.
+                $received = HTMLHelper::_('date', (string) $order->created_on, 'Y-m-d') . ' 00:00:00';
+                self::writeRow($orderId, 'manual', 'DEBIT', '', '', $captured, $currency, 0, $plugin, (string) $order->transaction_id, '', $received, false);
+            } else {
+                self::addCharge($orderId, $plugin, $txnId, $captured, $currency, promote: false);
+            }
+
+            if ($refunded > self::EPSILON) {
+                // Not through addReversal(): order_refund holds this refund already and stays as it is.
+                self::writeRow($orderId, $offline ? 'manual' : $plugin, 'REVERSAL', $offline ? '' : mb_substr('refund-' . $txnId, 0, 255), $txnId, $refunded, $currency, 0, $offline ? $plugin : '');
+            }
+
+            $db->transactionCommit(true);
+        } catch (\Throwable $e) {
+            $db->transactionRollback(true);
+            unset(self::$ledgerMemo[$orderId]);
+
+            throw $e;
+        }
     }
 
     /** Money returned outside a gateway, against the order's manual captures; re-syncs `orders.order_refund` like addReversal(). */
@@ -810,6 +864,7 @@ final class OrderTransactionHelper
             ->select($db->quoteName([
                 'j2commerce_order_id', 'transaction_status', 'order_total',
                 'order_refund', 'currency_code', 'currency_value', 'order_params',
+                'orderpayment_type', 'transaction_id', 'created_on',
             ]))
             ->from($db->quoteName('#__j2commerce_orders'))
             ->where($db->quoteName('j2commerce_order_id') . ' = :orderId')
