@@ -110,6 +110,20 @@ final class PayPalNvpClient
     }
 
     /**
+     * The payments PayPal holds under an invoice number since a moment. Reads only.
+     *
+     * @return array<string, mixed>
+     */
+    public function findByInvoice(string $invoiceNumber, int $since): array
+    {
+        return $this->request([
+            'METHOD'    => 'TransactionSearch',
+            'STARTDATE' => gmdate('Y-m-d\TH:i:s\Z', $since),
+            'INVNUM'    => substr($invoiceNumber, 0, 127),
+        ]);
+    }
+
+    /**
      * Cancel a BAID at PayPal. After this, no further DoReferenceTransaction
      * against the BAID will succeed — PayPal returns ACK=Failure with
      * L_ERRORCODE0=11451 (BillingAgreement is canceled).

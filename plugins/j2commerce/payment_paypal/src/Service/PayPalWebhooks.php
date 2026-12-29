@@ -249,7 +249,7 @@ final class PayPalWebhooks
         $like  = '%' . $paypalSubId . '%';
         $type  = 'payment_paypal';
         $query = $this->db->getQuery(true)
-            ->select($this->db->quoteName(['j2commerce_order_id', 'order_id', 'order_state_id', 'order_total', 'transaction_id', 'transaction_status', 'transaction_details']))
+            ->select($this->db->quoteName(['j2commerce_order_id', 'order_id', 'subscription_id', 'order_state_id', 'order_total', 'transaction_id', 'transaction_status', 'transaction_details']))
             ->from($this->db->quoteName('#__j2commerce_orders'))
             ->where($this->db->quoteName('transaction_details') . ' LIKE :sub_id')
             ->where($this->db->quoteName('orderpayment_type') . ' = :type')
@@ -263,18 +263,20 @@ final class PayPalWebhooks
             $paidBy  = (string) ($candidate->transaction_id ?? '');
 
             // Settled on the saved method: by a capture the checkout or the capture event
-            // recorded, or with nothing to pay at the start.
-            $onSavedMethod = $paidBy !== ''
-                ? hash_equals((string) ($details['capture_id'] ?? ''), $paidBy) || !empty($details['capture_completed_at'])
-                : (float) ($candidate->order_total ?? 0) <= 0.0;
+            // recorded, or with nothing to pay at the start. An order the plan itself paid while
+            // a subscription of its own holds that method renews on it too, so its plan was to end as well.
+            $settled = match ($paidBy) {
+                ''           => (float) ($candidate->order_total ?? 0) <= 0.0,
+                $paypalSubId => $this->subscriptionHoldsMethod($candidate, (string) ($details['paypal_vault_id'] ?? '')),
+                default      => hash_equals((string) ($details['capture_id'] ?? ''), $paidBy) || !empty($details['capture_completed_at']),
+            };
 
             // LIKE only narrows; the decoded id decides. A method that was merely stored says
             // nothing about who bills this order.
             if (
                 hash_equals((string) ($details['paypal_subscription_id'] ?? ''), $paypalSubId)
                 && (string) ($details['paypal_vault_id'] ?? '') !== ''
-                && $paidBy !== $paypalSubId
-                && $onSavedMethod
+                && $settled
                 // A payment given back later was still made on the saved method.
                 && \in_array(strtoupper((string) ($candidate->transaction_status ?? '')), ['COMPLETED', 'REFUNDED', 'REVERSED'], true)
             ) {
@@ -323,6 +325,40 @@ final class PayPalWebhooks
         }
 
         return ['status' => 200, 'message' => 'Replaced plan ' . $paypalSubId . ' canceled on order ' . $order->order_id];
+    }
+
+    /** Whether a subscription made from this order, or the one the order renews, holds this saved method. */
+    private function subscriptionHoldsMethod(object $order, string $vaultId): bool
+    {
+        if ($vaultId === '') {
+            return false;
+        }
+
+        $orderId   = (string) $order->order_id;
+        $renews    = (int) ($order->subscription_id ?? 0);
+        $namespace = 'subscription';
+        $resource  = 'subscriptions';
+        $metakey   = 'paypal_vault_id';
+        $query     = $this->db->getQuery(true)
+            ->select('COUNT(*)')
+            ->from($this->db->quoteName('#__j2commerce_metafields', 'm'))
+            ->innerJoin(
+                $this->db->quoteName('#__j2commerce_subscriptions', 's')
+                . ' ON ' . $this->db->quoteName('s.id') . ' = ' . $this->db->quoteName('m.owner_id')
+            )
+            ->where($this->db->quoteName('m.metakey') . ' = :metakey')
+            ->where($this->db->quoteName('m.namespace') . ' = :ns')
+            ->where($this->db->quoteName('m.owner_resource') . ' = :res')
+            ->where($this->db->quoteName('m.metavalue') . ' = :vault')
+            ->where('(' . $this->db->quoteName('s.order_id') . ' = :oid OR ' . $this->db->quoteName('s.id') . ' = :renews)')
+            ->bind(':metakey', $metakey)
+            ->bind(':ns', $namespace)
+            ->bind(':res', $resource)
+            ->bind(':vault', $vaultId)
+            ->bind(':oid', $orderId)
+            ->bind(':renews', $renews, ParameterType::INTEGER);
+
+        return (int) $this->db->setQuery($query)->loadResult() > 0;
     }
 
     /**
