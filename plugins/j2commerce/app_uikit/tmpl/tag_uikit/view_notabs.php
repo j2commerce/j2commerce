@@ -13,13 +13,14 @@
 // phpcs:enable PSR1.Files.SideEffects
 
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
 ?>
 <?php echo J2CommerceHelper::plugin()->eventWithHtml('BeforeProductContent', [$this->item, J2CommerceHelper::utilities()->getContext('view_content')])->getArgument('html', ''); ?>
 	<div class="uk-grid" uk-grid>
 		<div class="uk-width-1-1">
 				<?php
-			$hasShortDesc = $this->params->get('item_show_sdesc', 1) && !empty(trim(strip_tags($this->item->product_short_desc ?? '')));
-			$hasLongDesc  = $this->params->get('item_show_ldesc', 1) && !empty(trim(strip_tags($this->item->product_long_desc ?? '')));
+			$hasShortDesc = $this->params->get('item_show_sdesc', 1) && J2htmlHelper::hasContent($this->item->product_short_desc ?? null);
+			$hasLongDesc  = $this->params->get('item_show_ldesc', 1) && J2htmlHelper::hasContent($this->item->product_long_desc ?? null);
 			?>
 			<?php if($hasShortDesc || $hasLongDesc):?>
 				<div class="product-description">

@@ -19,7 +19,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
 HTMLHelper::_('bootstrap.collapse', '[data-bs-toggle="collapse"]');
 
 $hasShortDesc = $this->params->get('item_show_sdesc') && !empty(trim(strip_tags($this->item->product_short_desc ?? '')));
-$hasLongDesc  = $this->params->get('item_show_ldesc') && !empty(trim(strip_tags($this->item->product_long_desc ?? '')));
+$hasLongDesc  = $this->params->get('item_show_ldesc') && J2htmlHelper::hasContent($this->item->product_long_desc ?? null);
 $hasDescription = $hasShortDesc || $hasLongDesc;
 $set_specification_active = !$hasDescription;
 // One level below the product title, or h2 when the title is hidden.

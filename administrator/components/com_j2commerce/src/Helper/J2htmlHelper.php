@@ -58,6 +58,15 @@ class J2htmlHelper
         return preg_match('/^[A-Z][A-Z0-9_]*$/', $text) ? Text::_($text) : $text;
     }
 
+    /** Whether HTML has something to show: text, or a picture, video, embed or script-filled widget without text. */
+    public static function hasContent(?string $html): bool
+    {
+        $html ??= '';
+
+        return trim(strip_tags($html, '<img><picture><svg><iframe><video><audio><object><embed><canvas>')) !== ''
+            || preg_match('~<div\b[^<>]*\sdata-~i', $html) === 1;
+    }
+
     /** Merchant-authored plugin text (safehtml params): markup is kept, plain text keeps its line breaks. */
     public static function merchantText(?string $text): string
     {
