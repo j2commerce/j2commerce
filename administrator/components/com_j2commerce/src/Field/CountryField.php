@@ -23,6 +23,7 @@ use Joomla\Database\DatabaseInterface;
 
 /**
  * Country field - provides a dropdown of enabled countries from the database.
+ * The saved country is listed even when it is disabled, so saving the form keeps it.
  *
  * @since  6.0.7
  */
@@ -32,7 +33,8 @@ class CountryField extends ListField
 
     public function getOptions(): array
     {
-        $options = parent::getOptions();
+        $options  = parent::getOptions();
+        $savedIds = array_values(array_filter(array_map('intval', (array) $this->value), static fn (int $id): bool => $id > 0));
 
         try {
             $db = Factory::getContainer()->get(DatabaseInterface::class);
@@ -43,8 +45,16 @@ class CountryField extends ListField
                     $db->quoteName('country_name', 'text'),
                 ])
                 ->from($db->quoteName('#__j2commerce_countries'))
-                ->where($db->quoteName('enabled') . ' = 1')
                 ->order($db->quoteName('country_name') . ' ASC');
+
+            $visible = $db->quoteName('enabled') . ' = 1';
+
+            if ($savedIds) {
+                $visible = '(' . $visible . ' OR ' . $db->quoteName('j2commerce_country_id')
+                    . ' IN (' . implode(',', $query->bindArray($savedIds)) . '))';
+            }
+
+            $query->where($visible);
 
             $db->setQuery($query);
             $countries = $db->loadObjectList();

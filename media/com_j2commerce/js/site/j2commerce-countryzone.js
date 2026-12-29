@@ -82,13 +82,28 @@
         const savedCountryId = config.countryId || countrySelect.value || '';
         const savedZoneId = config.zoneId || (zoneSelect ? zoneSelect.value : '') || '';
 
+        // Kept on the element: a second init() may find the requirement already lifted.
+        if (zoneSelect && zoneSelect.dataset.j2cZoneRequired === undefined) {
+            zoneSelect.dataset.j2cZoneRequired = zoneSelect.required ? '1' : '0';
+        }
+
         function placeholder(select, key) {
             select.replaceChildren(new Option(text(key), ''));
         }
 
+        /** A country without zones has nothing to choose, so the field is not required for it. */
+        function syncZoneRequired(countryHasZones) {
+            zoneSelect.required = countryHasZones && zoneSelect.dataset.j2cZoneRequired === '1';
+        }
+
         function loadZones(countryId, selectedZoneId) {
+            // Counted on the element, so only the answer for the latest country is used.
+            const request = String(Number(zoneSelect.dataset.j2cZoneRequest || 0) + 1);
+            zoneSelect.dataset.j2cZoneRequest = request;
+
             placeholder(zoneSelect, 'COM_J2COMMERCE_LOADING');
             zoneSelect.disabled = true;
+            syncZoneRequired(true);
 
             if (!countryId || countryId === '0') {
                 placeholder(zoneSelect, 'COM_J2COMMERCE_SELECT_ZONE');
@@ -105,12 +120,23 @@
 
             fetchOptions(url)
                 .then(html => {
+                    if (zoneSelect.dataset.j2cZoneRequest !== request) {
+                        return;
+                    }
+
                     adoptOptions(zoneSelect, html);
+                    syncZoneRequired(zoneSelect.querySelector('option[value]:not([value=""])') !== null);
                     zoneSelect.disabled = false;
                 })
                 .catch(error => {
+                    if (zoneSelect.dataset.j2cZoneRequest !== request) {
+                        return;
+                    }
+
                     console.error('Error loading zones:', error);
                     placeholder(zoneSelect, 'COM_J2COMMERCE_SELECT_ZONE');
+                    // Nothing to choose from; the server still asks for a zone where one is needed.
+                    syncZoneRequired(false);
                     zoneSelect.disabled = false;
                 });
         }

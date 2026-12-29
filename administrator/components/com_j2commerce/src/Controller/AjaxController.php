@@ -74,8 +74,10 @@ class AjaxController extends BaseController
             $query->select($db->quoteName(['j2commerce_zone_id', 'zone_name']))
                 ->from($db->quoteName('#__j2commerce_zones'))
                 ->where($db->quoteName('country_id') . ' = :country_id')
-                ->where($db->quoteName('enabled') . ' = 1')
+                // The saved zone stays selectable when it is disabled, so an edit form keeps it.
+                ->where('(' . $db->quoteName('enabled') . ' = 1 OR ' . $db->quoteName('j2commerce_zone_id') . ' = :zone_id)')
                 ->bind(':country_id', $countryId, ParameterType::INTEGER)
+                ->bind(':zone_id', $selectedZoneId, ParameterType::INTEGER)
                 ->order($db->quoteName('zone_name') . ' ASC');
 
             $db->setQuery($query);

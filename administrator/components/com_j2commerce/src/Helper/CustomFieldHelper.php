@@ -947,6 +947,12 @@ class CustomFieldHelper
         return trim((string) preg_replace('/[^\S\r\n]+/u', ' ', $stripped));
     }
 
+    /** Whether the address must name a zone; a country without zones has none to choose. */
+    public static function isZoneRequired(int $countryId): bool
+    {
+        return $countryId < 1 || OnboardingHelper::countryHasZones($countryId, Factory::getContainer()->get(DatabaseInterface::class));
+    }
+
     /**
      * Validate custom field data.
      */
@@ -959,6 +965,10 @@ class CustomFieldHelper
             $value    = $data[$namekey] ?? '';
             $required = (int) $field->field_required;
             $label    = Text::_($field->field_name);
+
+            if ($required && $namekey === 'zone_id' && !self::isZoneRequired((int) ($data['country_id'] ?? 0))) {
+                $required = 0;
+            }
 
             // Strip first: collectAddressData() stores the stripped value, so both the
             // required check and the ceiling below have to judge that, not the raw input.
