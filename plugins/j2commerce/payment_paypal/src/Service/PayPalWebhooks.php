@@ -208,7 +208,8 @@ final class PayPalWebhooks
         }
 
         if ($subscription === null) {
-            return ['status' => 404, 'message' => 'Local subscription not found for ' . $paypalSubId];
+            return $this->stopReplacedPlan($paypalSubId, false)
+                ?? ['status' => 404, 'message' => 'Local subscription not found for ' . $paypalSubId];
         }
 
         $current = (string) ($subscription->status ?? '');
@@ -229,6 +230,99 @@ final class PayPalWebhooks
         );
 
         return ['status' => 200, 'message' => 'Subscription #' . $subscription->id . ' activated'];
+    }
+
+    /**
+     * A PayPal-side plan left unapproved on an order that was then paid with a saved payment method
+     * can still be approved later. The store runs that order's renewals, so the plan is canceled.
+     * The order gets a note when the plan has billed or could not be canceled. Null when no such
+     * order holds the plan.
+     *
+     * @return array{status: int, message: string}|null
+     */
+    private function stopReplacedPlan(string $paypalSubId, bool $billed): ?array
+    {
+        if (preg_match('/^I-[A-Z0-9]{6,40}$/', $paypalSubId) !== 1) {
+            return null;
+        }
+
+        $like  = '%' . $paypalSubId . '%';
+        $type  = 'payment_paypal';
+        $query = $this->db->getQuery(true)
+            ->select($this->db->quoteName(['j2commerce_order_id', 'order_id', 'order_state_id', 'order_total', 'transaction_id', 'transaction_status', 'transaction_details']))
+            ->from($this->db->quoteName('#__j2commerce_orders'))
+            ->where($this->db->quoteName('transaction_details') . ' LIKE :sub_id')
+            ->where($this->db->quoteName('orderpayment_type') . ' = :type')
+            ->order($this->db->quoteName('j2commerce_order_id') . ' DESC')
+            ->bind(':sub_id', $like)
+            ->bind(':type', $type);
+        $order = null;
+
+        foreach ($this->db->setQuery($query, 0, 200)->loadObjectList() as $candidate) {
+            $details = PayPalOrderStates::details((string) ($candidate->transaction_details ?? ''));
+            $paidBy  = (string) ($candidate->transaction_id ?? '');
+
+            // Settled on the saved method: by a capture the checkout or the capture event
+            // recorded, or with nothing to pay at the start.
+            $onSavedMethod = $paidBy !== ''
+                ? hash_equals((string) ($details['capture_id'] ?? ''), $paidBy) || !empty($details['capture_completed_at'])
+                : (float) ($candidate->order_total ?? 0) <= 0.0;
+
+            // LIKE only narrows; the decoded id decides. A method that was merely stored says
+            // nothing about who bills this order.
+            if (
+                hash_equals((string) ($details['paypal_subscription_id'] ?? ''), $paypalSubId)
+                && (string) ($details['paypal_vault_id'] ?? '') !== ''
+                && $paidBy !== $paypalSubId
+                && $onSavedMethod
+                // A payment given back later was still made on the saved method.
+                && \in_array(strtoupper((string) ($candidate->transaction_status ?? '')), ['COMPLETED', 'REFUNDED', 'REVERSED'], true)
+            ) {
+                $order = $candidate;
+
+                break;
+            }
+        }
+
+        if ($order === null) {
+            return null;
+        }
+
+        $canceled = false;
+        $gone     = false;
+
+        try {
+            $plans    = new PayPalSubscriptions($this->client);
+            $canceled = $plans->cancelSubscription($paypalSubId, 'Replaced by a saved payment method');
+            // A plan PayPal no longer has cannot bill, and asking again would not change the answer.
+            $gone = !$canceled && (int) ($plans->getSubscriptionDetails($paypalSubId)['status'] ?? 0) === 404;
+        } catch (\Throwable $e) {
+            Factory::getApplication()->getLogger()->error(
+                'PayPal replaced plan cancel exception: ' . $e->getMessage(),
+                ['category' => 'j2commerce.paypal', 'order_id' => $order->order_id]
+            );
+        }
+
+        if ($billed) {
+            PayPalOrderStates::addHistoryOnce($this->db, $order, Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_PLAN_ALREADY_BILLED', $paypalSubId));
+        }
+
+        if ($gone) {
+            return ['status' => 200, 'message' => 'Replaced plan ' . $paypalSubId . ' no longer exists at PayPal'];
+        }
+
+        if (!$canceled) {
+            Factory::getApplication()->getLogger()->error(
+                'PayPal replaced plan cancel failed',
+                ['category' => 'j2commerce.paypal', 'order_id' => $order->order_id]
+            );
+            PayPalOrderStates::addHistoryOnce($this->db, $order, Text::sprintf('PLG_J2COMMERCE_PAYMENT_PAYPAL_PLAN_NOT_CANCELED', $paypalSubId));
+
+            // Delivered again, so the cancel is tried again.
+            return ['status' => 503, 'message' => 'Replaced plan ' . $paypalSubId . ' could not be canceled'];
+        }
+
+        return ['status' => 200, 'message' => 'Replaced plan ' . $paypalSubId . ' canceled on order ' . $order->order_id];
     }
 
     /**
@@ -291,7 +385,8 @@ final class PayPalWebhooks
                 return ['status' => 200, 'message' => 'Sale already recorded'];
             }
 
-            return ['status' => 404, 'message' => 'Local subscription not found for ' . $paypalSubId];
+            return $this->stopReplacedPlan($paypalSubId, strtolower((string) ($resource['state'] ?? '')) === 'completed')
+                ?? ['status' => 404, 'message' => 'Local subscription not found for ' . $paypalSubId];
         }
 
         $saleId = (string) ($resource['id'] ?? '');
