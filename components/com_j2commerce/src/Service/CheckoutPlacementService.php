@@ -37,6 +37,7 @@ use Joomla\Database\Exception\ConnectionFailureException;
 use Joomla\Database\Exception\ExecutionFailureException;
 use Joomla\Database\Exception\PrepareStatementFailureException;
 use Joomla\Database\ParameterType;
+use Joomla\Event\Event;
 use Joomla\Registry\Registry;
 
 /**
@@ -81,6 +82,8 @@ final class CheckoutPlacementService
      * payment plugin that sent a charge for it and got no clear answer asks its gateway, records the
      * payment when it was taken, and appends 'paid' or 'pending' to `result`. A plugin without such a
      * charge leaves `result` alone. It catches its own errors: one that is thrown counts as no answer.
+     * Core runs onJ2CommerceAfterPayment and the order emails for a payment found this way, unless the
+     * plugin dispatched that event for the order itself.
      *
      * @throws  \Exception  What saveOrder() and PrePayment plugins throw; the caller logs it.
      */
@@ -174,7 +177,8 @@ final class CheckoutPlacementService
 
         // The earlier order may hold the money for this cart already, or may be about to.
         if ($earlierOrder !== null) {
-            $payment = $this->earlierPayment($earlierOrder);
+            $isNews  = false;
+            $payment = $this->earlierPayment($earlierOrder, $isNews);
 
             // Nothing left to pay: the last step leads to the confirmation of that order.
             if ($payment === self::EARLIER_PAID && $isUnchanged) {
@@ -193,6 +197,11 @@ final class CheckoutPlacementService
                 if ($payment === self::EARLIER_PAID) {
                     $this->app->setUserState('j2commerce.earlier_order_told', $purchase);
                     $message = 'COM_J2COMMERCE_CHECKOUT_EARLIER_ORDER_PAID';
+
+                    // The shopper does not come back to confirmPayment() for that order.
+                    if ($isNews) {
+                        $this->finishPayment($earlierOrder);
+                    }
                 }
 
                 return new PlacementResult($order, $order, false, $showPayment, 0.0, '', '', [Text::sprintf($message, (string) $earlierOrder->order_id)]);
@@ -282,8 +291,30 @@ final class CheckoutPlacementService
         return Route::_('index.php?option=com_j2commerce&task=checkout.confirmPayment&' . Session::getFormToken() . '=1');
     }
 
-    /** What became of the money for an earlier order of this checkout; '' when it stands in the way of nothing. */
-    private function earlierPayment(Table $earlierOrder): string
+    /** What confirmPayment() does once an order is paid. */
+    private function finishPayment(Table $order): void
+    {
+        $steps = [
+            'AfterPayment' => static fn () => J2CommerceHelper::plugin()->event('AfterPayment', [$order]),
+            'order emails' => fn () => $this->factory->createModel('Order', 'Administrator', ['ignore_request' => true])
+                ->sendOrderNotification((string) $order->order_id, true, true),
+        ];
+
+        foreach ($steps as $name => $step) {
+            try {
+                $step();
+            } catch (\Throwable $e) {
+                Log::add('checkout.placeOrder ' . $name . ' failed for ' . $order->order_id . ': ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
+            }
+        }
+    }
+
+    /**
+     * What became of the money for an earlier order of this checkout; '' when it stands in the way of nothing.
+     *
+     * @param   bool  $isNews  Set to true when the payment was found just now and nobody announced it.
+     */
+    private function earlierPayment(Table $earlierOrder, bool &$isNews): string
     {
         $released = [OrderStatusHelper::TYPE_CANCELLED, OrderStatusHelper::TYPE_FAILED, OrderStatusHelper::TYPE_REFUNDED];
 
@@ -295,7 +326,13 @@ final class CheckoutPlacementService
             return self::EARLIER_PAID;
         }
 
-        $answers = [];
+        $answers     = [];
+        $isAnnounced = false;
+        $dispatcher  = $this->app->getDispatcher();
+        $listener    = static function (Event $event) use (&$isAnnounced, $earlierOrder): void {
+            $isAnnounced = $isAnnounced || (string) ($event->getArguments()[0]->order_id ?? '') === (string) $earlierOrder->order_id;
+        };
+        $dispatcher->addListener('onJ2CommerceAfterPayment', $listener);
 
         try {
             // A plain object, which has no store(): the plugin loads the order itself, under its own lock.
@@ -306,11 +343,15 @@ final class CheckoutPlacementService
             $answers = array_intersect(array_filter((array) $event->getArgument('result', []), 'is_string'), [self::EARLIER_PAID, self::EARLIER_PENDING]);
         } catch (\Throwable $e) {
             Log::add('checkout.placeOrder SettlePendingPayment failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
+        } finally {
+            $dispatcher->removeListener('onJ2CommerceAfterPayment', $listener);
         }
 
         // The order row decides, not the answer: a listener may have failed after the payment was recorded,
         // and money the order does not show yet is still waited for.
         if ($earlierOrder->load((int) $earlierOrder->j2commerce_order_id) && $this->holdsMoney($earlierOrder)) {
+            $isNews = !$isAnnounced;
+
             return self::EARLIER_PAID;
         }
 
