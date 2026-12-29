@@ -18,7 +18,7 @@ use Joomla\CMS\Language\Text;
 
 $productfilters = $this->product->productfilters ?? [];
 $hasShortDesc = $this->params->get('item_show_sdesc', 1) && !empty(trim(strip_tags($this->product->product_short_desc ?? '')));
-$hasLongDesc  = $this->params->get('item_show_ldesc', 1) && !empty(trim(strip_tags($this->product->product_long_desc ?? '')));
+$hasLongDesc  = $this->params->get('item_show_ldesc', 1) && !empty(trim(strip_tags($this->product->product_long_desc ?? '', '<img><picture><svg><iframe><video><audio><object><embed>')));
 $hasDescription = $hasShortDesc || $hasLongDesc;
 $set_specification_active = !$hasDescription;
 ?>
@@ -38,7 +38,7 @@ $set_specification_active = !$hasDescription;
     </ul>
 
     <ul class="uk-switcher uk-margin">
-        <?php if ($this->params->get('item_show_ldesc', 1)) : ?>
+        <?php if ($hasDescription) : ?>
             <li>
                 <?php echo $this->loadTemplate('ldesc'); ?>
             </li>
