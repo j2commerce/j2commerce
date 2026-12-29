@@ -84,6 +84,7 @@ class ProductModel extends AdminProductModel
             }
         }
 
+        $posted = $this->filterJsonColumns($stored, $posted);
         $merged = $this->mergeJsonColumns($stored, $posted);
 
         foreach ($merged as $column => $object) {
@@ -93,6 +94,31 @@ class ProductModel extends AdminProductModel
         return $pk === 0
             ? $this->createThroughHandler($posted, $merged)
             : $this->patchThroughHandler($pk, $stored, $data, $posted, $merged);
+    }
+
+    /** The body with its JSON columns decoded and filtered, so every later check sees what is stored. */
+    private function filterJsonColumns(?object $stored, array $posted): array
+    {
+        foreach (self::JSON_COLUMNS as $column) {
+            $new = $posted[$column] ?? null;
+
+            if (\is_string($new)) {
+                $new = trim($new) === '' ? null : (json_decode($new, true) ?? false);
+            }
+
+            if ($new === null) {
+                continue;
+            }
+
+            if (!\is_array($new) || ($new !== [] && array_is_list($new))) {
+                throw ProductApiException::single(400, '/' . $column, 'must be an object.');
+            }
+
+            $old             = json_decode((string) ($stored->$column ?? ''), true);
+            $posted[$column] = $this->filterMarkup($new, \is_array($old) ? $old : []);
+        }
+
+        return $posted;
     }
 
     /**
@@ -110,31 +136,127 @@ class ProductModel extends AdminProductModel
             $old = json_decode((string) ($stored->$column ?? ''), true);
             $new = $posted[$column] ?? null;
 
-            if (\is_string($new)) {
-                $new = trim($new) === '' ? null : (json_decode($new, true) ?? false);
-            }
-
-            if ($new !== null && (!\is_array($new) || ($new !== [] && array_is_list($new)))) {
-                throw ProductApiException::single(400, '/' . $column, 'must be an object.');
-            }
-
-            $merged[$column] = array_replace(\is_array($old) ? $old : [], $this->filterMarkup($new ?? []));
+            $merged[$column] = array_replace(\is_array($old) ? $old : [], \is_array($new) ? $new : []);
         }
 
         return $merged;
     }
 
-    /** Text that holds markup passes the site's text filters for the user's groups, as in the admin product form. */
-    private function filterMarkup(array $values): array
+    /**
+     * Text that holds markup passes the site's text filters for the user's groups, as in the admin
+     * product form. A key sent back with its stored value keeps that value.
+     */
+    private function filterMarkup(array $values, array $stored): array
     {
-        array_walk_recursive($values, static function (mixed &$value): void {
-            // The filter would cut plain text such as "Size < 10 cm". A {code} can remove characters, so it gets no exception.
-            if (\is_string($value) && str_contains($value, '<') && preg_match('~<[^\s\d=]|\{~', $value)) {
-                $value = ComponentHelper::filterText($value);
-            }
-        });
+        $clean = [];
 
-        return $values;
+        foreach ($values as $key => $value) {
+            if (\array_key_exists($key, $stored) && $stored[$key] === $value) {
+                $clean[$key] = $value;
+            } else {
+                $clean = array_replace($clean, $this->filterValue([$key => $value]));
+            }
+        }
+
+        return $clean;
+    }
+
+    private function filterValue(mixed $value): mixed
+    {
+        if (\is_string($value)) {
+            return $this->filterString($value);
+        }
+
+        if (!\is_array($value) && !\is_object($value)) {
+            return $value;
+        }
+
+        $clean = [];
+
+        foreach ($value as $key => $item) {
+            $clean[\is_string($key) ? $this->filterString($key) : $key] = $this->filterValue($item);
+        }
+
+        return \is_object($value) ? (object) $clean : $clean;
+    }
+
+    private function filterString(string $value, int $pass = 0): string
+    {
+        if ($pass > 10) {
+            throw ProductApiException::single(400, '/', 'contains markup that cannot be filtered.');
+        }
+
+        // The filter would cut plain text such as "Size < 10 cm". A {code} can remove characters, so it gets no exception.
+        $markup = str_contains($value, '<') && preg_match('~<[^\s\d=]|\{~', $value);
+
+        // Rows stored as JSON text are filtered per value: their markup can be escaped, and the filter could break the JSON.
+        // The result holds no literal tag, because escaped quotes give the text another meaning when it is read as HTML.
+        $text = trim($value);
+
+        if (preg_match('~^[\[{"]~', $text)) {
+            // An object with a key PHP cannot use as a property name still decodes as an array.
+            $json = json_decode($text, false, 512, JSON_BIGINT_AS_STRING) ?? json_decode($text, true, 512, JSON_BIGINT_AS_STRING);
+
+            if ($json !== null) {
+                $clean = $this->filterValue($json);
+
+                if (serialize($clean) !== serialize($json)) {
+                    return json_encode($clean, JSON_HEX_TAG | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_PARTIAL_OUTPUT_ON_ERROR);
+                }
+
+                // A quoted sentence is JSON too, but it is text: the filter below reads it as HTML.
+                if (!\is_string($json)) {
+                    return $markup ? str_replace(['<', '>'], ['\u003C', '\u003E'], $value) : $value;
+                }
+            }
+        }
+
+        $clean = $markup ? ComponentHelper::filterText($value) : $value;
+
+        // Text without its tags can be JSON that could not be read before, so what the filter changed is checked again.
+        return $clean === $value ? $value : $this->filterString($clean, $pass + 1);
+    }
+
+    /** The `params` of the variants sent, filtered like those of the product. */
+    private function filterVariantParams(int $pk, array $posted): array
+    {
+        $entries = $pk > 0 ? ($posted['variants']['upsert'] ?? null) : ($posted['variants'] ?? null);
+
+        if (!\is_array($entries)) {
+            return $posted;
+        }
+
+        $stored = $pk > 0 ? $this->storedVariantParams($pk) : [];
+
+        foreach ($entries as $n => $entry) {
+            if (\is_array($entry) && \is_array($entry['params'] ?? null)) {
+                $id  = $entry['id'] ?? null;
+                $old = ProductOptionService::uint($id) ? json_decode($stored[(int) $id] ?? '', true) : null;
+
+                $entries[$n]['params'] = $this->filterMarkup($entry['params'], \is_array($old) ? $old : []);
+            }
+        }
+
+        if ($pk > 0) {
+            $posted['variants']['upsert'] = $entries;
+        } else {
+            $posted['variants'] = $entries;
+        }
+
+        return $posted;
+    }
+
+    /** @return array<int, string>  Variant id => stored params. */
+    private function storedVariantParams(int $pk): array
+    {
+        $db    = $this->getDatabase();
+        $query = $db->createQuery()
+            ->select($db->quoteName(['j2commerce_variant_id', 'params']))
+            ->from($db->quoteName('#__j2commerce_variants'))
+            ->where($db->quoteName('product_id') . ' = :pk')
+            ->bind(':pk', $pk, ParameterType::INTEGER);
+
+        return array_map('strval', $db->setQuery($query)->loadAssocList('j2commerce_variant_id', 'params'));
     }
 
     /** A `variants` document (`{upsert: [...], delete: [...]}`) on its own, for the products/:id/variants routes. */
@@ -595,6 +717,7 @@ class ProductModel extends AdminProductModel
     private function payload(string $type, int $pk, array $posted, array $merged, ?object $stored, array $accepted): ProductPayload
     {
         $errors = [];
+        $posted = $this->filterVariantParams($pk, $posted);
         $row    = $this->rowColumns($posted, $merged, $stored, $errors);
         $master = $this->masterFields($posted, $errors);
         $images = $this->imageFields($posted, $errors);

@@ -18,8 +18,8 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\J2htmlHelper;
     <div class="col-sm-12">
         <ul class="nav nav-tabs" id="j2commerce-product-detail-tab" role="tablist">
 			<?php
-			$hasShortDesc = $this->params->get('item_show_sdesc') && !empty(trim(strip_tags($this->item->product_short_desc ?? '')));
-			$hasLongDesc  = $this->params->get('item_show_ldesc') && !empty(trim(strip_tags($this->item->product_long_desc ?? '')));
+			$hasShortDesc = $this->params->get('item_show_sdesc') && J2htmlHelper::hasContent($this->item->product_short_desc ?? null);
+			$hasLongDesc  = $this->params->get('item_show_ldesc') && J2htmlHelper::hasContent($this->item->product_long_desc ?? null);
 			$hasDescription = $hasShortDesc || $hasLongDesc;
 			$set_specification_active = !$hasDescription;
             ?>
