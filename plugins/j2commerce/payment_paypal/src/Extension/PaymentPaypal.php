@@ -1802,11 +1802,11 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             return ['failed', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), $extra];
         }
 
-        // PayPal accepted the charge without naming the payment: the order keeps its mark, and the
-        // next run finds the payment by the invoice number.
+        // PayPal accepted the charge without naming the payment: the order keeps its mark and the
+        // renewal stays held until staff check the payment in PayPal.
         if ($transId === '') {
             $this->log('NVP renewal for order ' . $orderTable->order_id . ' was accepted without a payment id (' . $paymentStatus . ')', Log::ERROR);
-            PayPalOrderStates::addHistoryOnce($this->getDatabase(), $orderTable, Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_PENDING_REVIEW'));
+            PayPalOrderStates::addHistoryOnce($this->getDatabase(), $orderTable, Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_NVP_NO_PAYMENT_ID'));
 
             return ['no_response', Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED'), $extra];
         }
