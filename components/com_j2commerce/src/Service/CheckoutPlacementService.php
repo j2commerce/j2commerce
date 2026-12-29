@@ -19,6 +19,7 @@ use J2Commerce\Component\J2commerce\Administrator\Helper\CartOrder;
 use J2Commerce\Component\J2commerce\Administrator\Helper\ConfigHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\CurrencyHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\J2CommerceHelper;
+use J2Commerce\Component\J2commerce\Administrator\Helper\OrderPaymentHelper;
 use J2Commerce\Component\J2commerce\Administrator\Helper\OrderStatusHelper;
 use J2Commerce\Component\J2commerce\Site\Helper\CheckoutContextHelper;
 use J2Commerce\Component\J2commerce\Site\Helper\CheckoutStepStateHelper;
@@ -46,6 +47,9 @@ use Joomla\Registry\Registry;
  */
 final class CheckoutPlacementService
 {
+    private const EARLIER_PAID    = 'paid';
+    private const EARLIER_PENDING = 'pending';
+
     /** Order id of the row the last placeOrder() call had saved or reused when it threw; '' otherwise. */
     private string $lastOrderId = '';
 
@@ -64,12 +68,19 @@ final class CheckoutPlacementService
      * lines, addresses, email or fees is refused as out of date rather than placed.
      *
      * onJ2CommerceAfterPlaceOrder (named args order, placement) is informational. It fires once per
-     * placement, including when an earlier unpaid row was reused (`placement->reused`), and the order
+     * placement, including when an earlier unpaid row was reused (`placement->reused`), but not when
+     * an earlier order holds the payment already, and the order
      * is unpaid (state 5) at that point: it is not a "paid" signal. `order` is a shallow copy (a plain
      * object for a table row, a clone for a CartOrder): assigning its properties does not reach the
      * placed order, but nested objects such as items stay shared, and `placement->order` and
      * `placement->chargeOrder` are the live objects. The charge amount, PrePayment HTML and free
      * redirect are fixed in `placement` before the event, so listeners must treat it as read-only.
+     *
+     * onJ2CommerceSettlePendingPayment (named args order, result) is sent while this checkout still has
+     * an earlier, unpaid order, before that order is offered for payment again or a new one is saved. A
+     * payment plugin that sent a charge for it and got no clear answer asks its gateway, records the
+     * payment when it was taken, and appends 'paid' or 'pending' to `result`. A plugin without such a
+     * charge leaves `result` alone. It catches its own errors: one that is thrown counts as no answer.
      *
      * @throws  \Exception  What saveOrder() and PrePayment plugins throw; the caller logs it.
      */
@@ -132,6 +143,8 @@ final class CheckoutPlacementService
         // Addresses, email, payment method and shipping rate are held to the
         // fingerprint recorded at save; a row without one is not reused.
         $savedOrder   = null;
+        $earlierOrder = null;
+        $isUnchanged  = false;
         $priorOrderId = $this->app->getUserState('j2commerce.order_id');
         $fingerprint  = $order->getSaveFingerprint();
 
@@ -145,19 +158,49 @@ final class CheckoutPlacementService
 
                 $isSameCart  = $currentCartId > 0 && (int) ($priorTable->cart_id ?? -1) === $currentCartId;
                 $isSameOwner = (int) ($priorTable->user_id ?? -1) === $currentUserId;
-                $isUnpaid    = OrderStatusHelper::getType((int) ($priorTable->order_state_id ?? 0)) === OrderStatusHelper::TYPE_NEW;
-                $isSameOrder = $isSameCart
+                $isUnchanged = $isSameCart
                     && $isSameOwner
-                    && $isUnpaid
                     && hash_equals(
                         (string) $this->app->getUserState('j2commerce.order_fingerprint', ''),
                         $priorOrderId . ':' . $fingerprint
                     )
                     && $this->orderMatchesCart($priorTable, $order);
 
-                if ($isSameOrder) {
-                    $savedOrder = $priorTable;
+                if ($isSameCart && $isSameOwner) {
+                    $earlierOrder = $priorTable;
                 }
+            }
+        }
+
+        // The earlier order may hold the money for this cart already, or may be about to.
+        if ($earlierOrder !== null) {
+            $payment = $this->earlierPayment($earlierOrder);
+
+            // Nothing left to pay: the last step leads to the confirmation of that order.
+            if ($payment === self::EARLIER_PAID && $isUnchanged) {
+                $this->lastOrderId = (string) $earlierOrder->order_id;
+
+                return new PlacementResult($earlierOrder, $earlierOrder, true, false, 0.0, '', $this->confirmWithoutPaymentUrl());
+            }
+
+            // Said once for what is in the cart now, because the shopper may well want that as a second order.
+            $purchase = $earlierOrder->order_id . ':' . $fingerprint . ':' . md5((string) json_encode($before['lines'])) . ':' . $order->order_total;
+            $isTold   = $this->app->getUserState('j2commerce.earlier_order_told') === $purchase;
+
+            if ($payment === self::EARLIER_PENDING || ($payment === self::EARLIER_PAID && !$isTold)) {
+                $message = 'COM_J2COMMERCE_CHECKOUT_EARLIER_ORDER_PENDING';
+
+                if ($payment === self::EARLIER_PAID) {
+                    $this->app->setUserState('j2commerce.earlier_order_told', $purchase);
+                    $message = 'COM_J2COMMERCE_CHECKOUT_EARLIER_ORDER_PAID';
+                }
+
+                return new PlacementResult($order, $order, false, $showPayment, 0.0, '', '', [Text::sprintf($message, (string) $earlierOrder->order_id)]);
+            }
+
+            // Read after the event, which may have moved the order on.
+            if ($isUnchanged && OrderStatusHelper::getType((int) $earlierOrder->order_state_id) === OrderStatusHelper::TYPE_NEW) {
+                $savedOrder = $earlierOrder;
             }
         }
 
@@ -193,7 +236,7 @@ final class CheckoutPlacementService
         // reaches this point with a payment step only because a plugin asked for one.
         if ($showPayment && $chargeAmount === 0.0 && (float) ($chargeOrder->order_total ?? 0) > 0.0) {
             $showPayment  = false;
-            $freeRedirect = Route::_('index.php?option=com_j2commerce&task=checkout.confirmPayment&' . Session::getFormToken() . '=1');
+            $freeRedirect = $this->confirmWithoutPaymentUrl();
         }
 
         if ($showPayment && !empty($orderpaymentType)) {
@@ -232,6 +275,55 @@ final class CheckoutPlacementService
         }
 
         return $placement;
+    }
+
+    private function confirmWithoutPaymentUrl(): string
+    {
+        return Route::_('index.php?option=com_j2commerce&task=checkout.confirmPayment&' . Session::getFormToken() . '=1');
+    }
+
+    /** What became of the money for an earlier order of this checkout; '' when it stands in the way of nothing. */
+    private function earlierPayment(Table $earlierOrder): string
+    {
+        $released = [OrderStatusHelper::TYPE_CANCELLED, OrderStatusHelper::TYPE_FAILED, OrderStatusHelper::TYPE_REFUNDED];
+
+        if (\in_array(OrderStatusHelper::getType((int) $earlierOrder->order_state_id), $released, true)) {
+            return '';
+        }
+
+        if ($this->holdsMoney($earlierOrder)) {
+            return self::EARLIER_PAID;
+        }
+
+        $answers = [];
+
+        try {
+            // A plain object, which has no store(): the plugin loads the order itself, under its own lock.
+            $event = J2CommerceHelper::plugin()->event('SettlePendingPayment', [
+                'order'  => (object) get_object_vars($earlierOrder),
+                'result' => [],
+            ]);
+            $answers = array_intersect(array_filter((array) $event->getArgument('result', []), 'is_string'), [self::EARLIER_PAID, self::EARLIER_PENDING]);
+        } catch (\Throwable $e) {
+            Log::add('checkout.placeOrder SettlePendingPayment failed: ' . $e->getMessage(), Log::ERROR, 'com_j2commerce');
+        }
+
+        // The order row decides, not the answer: a listener may have failed after the payment was recorded,
+        // and money the order does not show yet is still waited for.
+        if ($earlierOrder->load((int) $earlierOrder->j2commerce_order_id) && $this->holdsMoney($earlierOrder)) {
+            return self::EARLIER_PAID;
+        }
+
+        return $answers === [] ? '' : self::EARLIER_PENDING;
+    }
+
+    /** Paid or authorized for an amount above zero: an order with nothing to pay now holds no money. */
+    private function holdsMoney(object $order): bool
+    {
+        $summary = OrderPaymentHelper::summary($order);
+
+        return $summary['due_now'] > 0.0
+            && \in_array($summary['state'], [OrderPaymentHelper::STATE_PAID, OrderPaymentHelper::STATE_AUTHORIZED], true);
     }
 
     /** Signature per group of what the placement checks have vouched for; the keys name a drifted group in the log. */
