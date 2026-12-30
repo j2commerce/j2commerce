@@ -405,6 +405,18 @@ final class PayPalSubscriptions
         return ($response['status'] ?? 0) >= 200 && ($response['status'] ?? 0) < 300;
     }
 
+    /** Resumes billing on a suspended subscription: PayPal bills from its own schedule again. */
+    public function activateSubscription(string $paypalSubscriptionId, string $reason): bool
+    {
+        $response = $this->client->request(
+            'POST',
+            '/v1/billing/subscriptions/' . urlencode($paypalSubscriptionId) . '/activate',
+            ['reason' => substr($reason, 0, 127)]
+        );
+
+        return ($response['status'] ?? 0) >= 200 && ($response['status'] ?? 0) < 300;
+    }
+
     /** Sales billed on the subscription since $from (a Unix time; the last day when 0). Null when PayPal did not return the list. */
     public function listTransactions(string $paypalSubscriptionId, int $from = 0): ?array
     {

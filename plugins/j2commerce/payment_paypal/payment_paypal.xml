@@ -441,6 +441,17 @@
                 <field type="spacer" />
 
                 <field
+                    name="self_billing_grace_days"
+                    type="number"
+                    label="PLG_J2COMMERCE_PAYMENT_PAYPAL_SELF_BILLING_GRACE_DAYS_LABEL"
+                    description="PLG_J2COMMERCE_PAYMENT_PAYPAL_SELF_BILLING_GRACE_DAYS_DESC"
+                    default="11"
+                    min="1"
+                    max="30"
+                    filter="integer"
+                />
+
+                <field
                     name="debug"
                     type="radio"
                     layout="joomla.form.field.radio.switcher"
