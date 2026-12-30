@@ -26,6 +26,7 @@ use J2Commerce\Component\J2commerce\Administrator\Library\Plugins\Base;
 use J2Commerce\Component\J2commerce\Administrator\Library\Plugins\Payment;
 use J2Commerce\Component\J2commerce\Administrator\Library\Plugins\PluginLayoutTrait;
 use J2Commerce\Component\J2commerce\Site\Helper\CheckoutContextHelper;
+use J2Commerce\Plugin\J2Commerce\AppSubscriptionproduct\Helper\SubscriptionRenewalHelper;
 use J2Commerce\Plugin\J2Commerce\PaymentPaypal\Helper\PayPalCurrencyHelper;
 use J2Commerce\Plugin\J2Commerce\PaymentPaypal\Service\PayPalClient;
 use J2Commerce\Plugin\J2Commerce\PaymentPaypal\Service\PayPalNvpClient;
@@ -474,6 +475,9 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
             'onJ2CommerceAfterPayment'                       => ['onAfterPayment', -100],
             'onJ2CommerceRefundPayment'                      => 'onRefundPayment',
             'onJ2CommerceAfterSubscriptionCanceled'          => 'onAfterSubscriptionCanceled',
+            'onJ2CommerceCheckSelfBilledRenewal'             => 'onCheckSelfBilledRenewal',
+            'onJ2CommerceBeforeSubscriptionPaused'           => 'onBeforeSubscriptionPaused',
+            'onJ2CommerceBeforeSubscriptionResumed'          => 'onBeforeSubscriptionResumed',
             'onJ2CommerceProcessRenewalPayment'              => 'onProcessRenewalPayment',
             'onJ2CommercePaymentCreateOrder'                 => 'onPaymentCreateOrder',
             'onJ2CommercePaymentCaptureOrder'                => 'onPaymentCaptureOrder',
@@ -1016,6 +1020,210 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
 
         $this->log('onAfterSubscriptionCanceled: no PayPal credential meta for sub #' . $subscriptionId, Log::WARNING);
         $event->setArgument('result', ['status' => 'subscription_cancellation_registered', 'paypal_remote' => 'no-id']);
+    }
+
+    /**
+     * Whether PayPal itself bills this subscription: a PayPal-side plan and nothing else. A saved payment
+     * method or a legacy billing agreement is charged by the store, so a plan id kept next to either is
+     * not billing anything.
+     */
+    private function isBilledByPayPalPlan(int $subscriptionId): bool
+    {
+        return $this->loadVaultId($subscriptionId) === ''
+            && $this->loadLegacyBillingAgreementId($subscriptionId) === ''
+            && $this->loadPayPalSubscriptionId($subscriptionId) !== '';
+    }
+
+    /**
+     * The store's scheduled run found a due subscription. PayPal bills a plan subscription itself and
+     * confirms it with PAYMENT.SALE.COMPLETED, so the store must not charge it (a charge on a subscription
+     * with nothing outstanding fails and marks a healthy subscription failed). Answers ['wait' => true] to
+     * make the run skip it. Once the grace period has passed, PayPal's own transaction list is looked at:
+     * a sale whose notification was lost is recorded as the notification would have been; with no sale the
+     * run goes on and fails the renewal. Args: [element, subscriptionId, graceDays].
+     */
+    public function onCheckSelfBilledRenewal(Event $event): void
+    {
+        $args = $event->getArguments();
+
+        if (($args[0] ?? '') !== $this->_name) {
+            return;
+        }
+
+        $subscriptionId = (int) ($args[1] ?? 0);
+
+        // A saved payment method or a legacy billing agreement is charged by the store: its renewal runs as before.
+        if (!$this->isBilledByPayPalPlan($subscriptionId)) {
+            return;
+        }
+
+        $paypalSubId = $this->loadPayPalSubscriptionId($subscriptionId);
+        // Null: no value saved for this plugin yet (installed before the setting existed). PayPal retries a
+        // failed charge 5 and 10 days after the due date, so wait 11 days.
+        // At least one day: the check would otherwise run at the due instant, before PayPal has billed.
+        $graceDays   = isset($args[2]) ? max(1, (int) $args[2]) : 11;
+
+        $dueAt = $this->loadNextPaymentTime($subscriptionId);
+
+        // No due date to measure the wait from: the store's own renewal runs as before.
+        if ($dueAt <= 0) {
+            $this->log('Self-billed renewal check: subscription #' . $subscriptionId . ' has no due date', Log::WARNING);
+
+            return;
+        }
+
+        if (time() < $dueAt + $graceDays * 86400) {
+            $event->setArgument('result', ['wait' => true]);
+
+            return;
+        }
+
+        // A subscription PayPal cannot be asked about, or whose recorded sale never moved its schedule, is
+        // waited out for a few more days, not for ever: past that the run goes on, so a subscription that
+        // stopped billing is no longer reported healthy.
+        $unreachable = function (string $why = 'PayPal has not answered') use ($event, $subscriptionId, $dueAt, $graceDays): void {
+            if (time() < $dueAt + ($graceDays + 5) * 86400) {
+                $event->setArgument('result', ['wait' => true]);
+
+                return;
+            }
+
+            $this->log('Self-billed renewal check: ' . $why . ' for subscription #' . $subscriptionId . ' since well past its due date', Log::ERROR);
+        };
+
+        try {
+            $sales = $this->getPayPalSubscriptions()->listTransactions($paypalSubId, $dueAt - 43200);
+
+            // PayPal could not be asked: failing a subscription on that would be a guess.
+            if ($sales === null) {
+                $unreachable();
+
+                return;
+            }
+
+            foreach ($sales as $sale) {
+                if (strtoupper((string) ($sale['status'] ?? '')) !== 'COMPLETED') {
+                    continue;
+                }
+
+                $outcome = $this->getPayPalWebhooks()->recordMissedSale($paypalSubId, (array) $sale, $this->params);
+                $status  = (int) $outcome['status'];
+
+                if ($status >= 200 && $status < 300) {
+                    // Recorded now, or recorded before. Only a schedule that moved shows it was applied.
+                    if ($this->loadNextPaymentTime($subscriptionId) <= $dueAt) {
+                        $this->log('Renewal sale ' . ($sale['id'] ?? '') . ' of subscription #' . $subscriptionId . ' is recorded but its schedule did not move; check the subscription: ' . $outcome['message'], Log::ERROR);
+                        $unreachable('a recorded sale has not moved the schedule');
+
+                        return;
+                    }
+
+                    $this->log('Renewal sale ' . ($sale['id'] ?? '') . ' of subscription #' . $subscriptionId . ' recovered from PayPal: ' . $outcome['message']);
+                    $event->setArgument('result', ['wait' => true]);
+
+                    return;
+                }
+
+                // Another request is recording this sale, or PayPal could not be asked again: not a failed renewal.
+                if ($status >= 500) {
+                    $unreachable('the sale could not be recorded (' . $status . ')');
+
+                    return;
+                }
+
+                // PayPal took a payment at an amount the store did not expect. Staff decide; the renewal is not
+                // failed at once, but it is not held for ever either.
+                if ($status === 409) {
+                    $this->log('Renewal sale ' . ($sale['id'] ?? '') . ' of subscription #' . $subscriptionId . ' does not match the expected amount; review it: ' . $outcome['message'], Log::ERROR);
+                    $unreachable('a billed sale does not match the expected amount');
+
+                    return;
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->log('Self-billed renewal check exception: ' . $e->getMessage(), Log::ERROR);
+            $unreachable();
+        }
+    }
+
+    /** The subscription's next payment time as a Unix time, 0 when it has none. */
+    private function loadNextPaymentTime(int $subscriptionId): int
+    {
+        $db  = $this->getDatabase();
+        $due = (string) $db->setQuery(
+            $db->getQuery(true)
+                ->select($db->quoteName('next_payment_on'))
+                ->from($db->quoteName('#__j2commerce_subscriptions'))
+                ->where($db->quoteName('id') . ' = :sid')
+                ->bind(':sid', $subscriptionId, ParameterType::INTEGER)
+        )->loadResult();
+
+        return $due !== '' && !str_starts_with($due, '0000') ? (strtotime($due . ' UTC') ?: 0) : 0;
+    }
+
+    /**
+     * A customer is about to pause a subscription. PayPal bills a plan on its own schedule, so the local
+     * pause alone would leave the customer charged without access: suspend it there first, and refuse the
+     * pause when PayPal cannot be told. Args: [element, subscriptionId].
+     */
+    public function onBeforeSubscriptionPaused(Event $event): void
+    {
+        $this->changeRemoteBilling($event, true);
+    }
+
+    /** The customer resumes: PayPal must bill again before the site gives access back. Args: [element, subscriptionId]. */
+    public function onBeforeSubscriptionResumed(Event $event): void
+    {
+        $this->changeRemoteBilling($event, false);
+    }
+
+    private function changeRemoteBilling(Event $event, bool $suspend): void
+    {
+        $args = $event->getArguments();
+
+        if (($args[0] ?? '') !== $this->_name) {
+            return;
+        }
+
+        $subscriptionId = (int) ($args[1] ?? 0);
+
+        // No live plan (a saved method or legacy agreement is charged by the store's own schedule): the local status is enough.
+        if (!$this->isBilledByPayPalPlan($subscriptionId)) {
+            return;
+        }
+
+        $paypalSubId = $this->loadPayPalSubscriptionId($subscriptionId);
+        $failed      = ['success' => false, 'error' => Text::_('PLG_J2COMMERCE_PAYMENT_PAYPAL_PAYMENT_FAILED')];
+
+        try {
+            $plans   = $this->getPayPalSubscriptions();
+            $details = $plans->getSubscriptionDetails($paypalSubId);
+            $remote  = strtoupper((string) ($details['body']['status'] ?? ''));
+
+            if ($details['status'] < 200 || $details['status'] >= 300) {
+                $event->setArgument('result', $failed);
+
+                return;
+            }
+
+            if (\in_array($remote, ['CANCELLED', 'EXPIRED'], true)) {
+                // Nothing left to bill. A pause is harmless; a resume would give access to an ended subscription.
+                $event->setArgument('result', $suspend ? ['success' => true] : $failed);
+
+                return;
+            }
+
+            $ok = $remote === ($suspend ? 'SUSPENDED' : 'ACTIVE')
+                || ($suspend
+                    ? $plans->suspendSubscription($paypalSubId, 'Paused by the customer')
+                    : $plans->activateSubscription($paypalSubId, 'Resumed by the customer'));
+
+            $this->log(\sprintf('%s: sub=%d paypal=%s remote=%s result=%s', $suspend ? 'pause' : 'resume', $subscriptionId, $paypalSubId, $remote, $ok ? 'ok' : 'failed'));
+            $event->setArgument('result', $ok ? ['success' => true] : $failed);
+        } catch (\Throwable $e) {
+            $this->log('PayPal ' . ($suspend ? 'suspend' : 'activate') . ' exception: ' . $e->getMessage(), Log::ERROR);
+            $event->setArgument('result', $failed);
+        }
     }
 
     /** One billing agreement can back many local subscriptions; cancelling it remotely would stop every sibling's renewals. */
@@ -4766,11 +4974,66 @@ final class PaymentPaypal extends CMSPlugin implements SubscriberInterface
                 $webhookId,
                 $this->getDatabase(),
                 $this->capturePayPalOrder(...),
-                $this->finalizePayPalSubscriptionApproval(...)
+                $this->finalizePayPalSubscriptionApproval(...),
+                $this->createPaidRenewalOrder(...)
             );
         }
 
         return $this->paypalWebhooks;
+    }
+
+    /**
+     * PayPal billed a renewal on its own schedule: copy the subscription's template order, then mark the
+     * copy paid with the sale (ledger charge, transaction id, confirmed status, history).
+     * Null when no order could be created; an order that could not be marked paid is still returned and logged.
+     * $advanced is set when marking the order paid already moved the subscription's schedule.
+     */
+    private function createPaidRenewalOrder(object $subscription, string $saleId, float $amount, string $currency, bool &$advanced = false): ?object
+    {
+        $advanced = false;
+
+        if (!class_exists(SubscriptionRenewalHelper::class)
+            || !method_exists(SubscriptionRenewalHelper::class, 'createRenewalOrderForBilledCycle')) {
+            return null;
+        }
+
+        $order = SubscriptionRenewalHelper::createRenewalOrderForBilledCycle($subscription, $this->getDatabase());
+
+        if ($order === null) {
+            return null;
+        }
+
+        // The sale was already compared with the parent order; the new order carries its own total, and
+        // a payment is only written on an order it matches. A mismatch leaves the order unpaid for staff.
+        $orderTable = Factory::getApplication()
+            ->bootComponent('com_j2commerce')
+            ->getMVCFactory()
+            ->createTable('Order', 'Administrator');
+
+        if (!$orderTable->load(['order_id' => (string) ($order->order_id ?? '')])) {
+            $this->log('Renewal order ' . ($order->order_id ?? '') . ' created but could not be loaded to check sale ' . $saleId . '; not marked paid', Log::ERROR);
+
+            return $order;
+        }
+
+        if (
+            strtoupper($this->getCurrency($orderTable)) !== strtoupper($currency)
+            || !PayPalCurrencyHelper::sameAmount($amount, CurrencyHelper::gatewayAmount($orderTable), $currency)
+        ) {
+            $this->log(
+                'Renewal order ' . ($order->order_id ?? '') . ' created but sale ' . $saleId . ' (' . $amount . ' ' . $currency
+                . ') does not match its total; not marked paid, reconcile it manually',
+                Log::ERROR
+            );
+
+            return $order;
+        }
+
+        if (!$this->finalizeRenewalOrder($order, $saleId, $amount, $currency, ['paypal_sale_id' => $saleId], 'subscription_renewal', 'Sale', $advanced)) {
+            $this->log('Renewal order ' . ($order->order_id ?? '') . ' created but not marked paid for sale ' . $saleId, Log::ERROR);
+        }
+
+        return $order;
     }
 
     private function getPayPalRefunds(): PayPalRefunds

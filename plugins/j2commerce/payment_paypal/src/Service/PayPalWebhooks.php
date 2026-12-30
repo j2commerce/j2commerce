@@ -62,13 +62,16 @@ final class PayPalWebhooks
      * @param \Closure(string, string): array<string, mixed> $captureApprovedOrder checkout capture: (PayPal order id, local order_id)
      * @param (\Closure(string, string, array{id: string, amount: float, currency: string}): array<string, mixed>)|null $settleSubscriptionOrder
      *        subscription checkout settlement: (local order_id, PayPal subscription id, the completed sale)
+     * @param (\Closure(object, string, float, string, bool): ?object)|null $createRenewalOrder
+     *        creates and pays the order of a renewal PayPal billed: (subscription, sale id, amount, currency, &$scheduleAdvanced)
      */
     public function __construct(
         private PayPalClient $client,
         private string $webhookId,
         private DatabaseInterface $db,
         private \Closure $captureApprovedOrder,
-        private ?\Closure $settleSubscriptionOrder = null
+        private ?\Closure $settleSubscriptionOrder = null,
+        private ?\Closure $createRenewalOrder = null
     ) {
     }
 
@@ -377,6 +380,11 @@ final class PayPalWebhooks
                 ?? ['status' => 404, 'message' => 'Local subscription not found for ' . $paypalSubId];
         }
 
+        // A pause made on the site suspends the subscription here first; this notice only echoes it back.
+        if ($newStatus === 'pending' && (string) ($subscription->status ?? '') === 'on_hold') {
+            return ['status' => 200, 'message' => 'Subscription #' . $subscription->id . ' already paused'];
+        }
+
         Factory::getApplication()->getDispatcher()->dispatch(
             'onJ2CommerceChangeSubscriptionStatus',
             new Event('onJ2CommerceChangeSubscriptionStatus', [(int) $subscription->id, $newStatus, 1])
@@ -569,18 +577,42 @@ final class PayPalWebhooks
             return ['status' => 409, 'message' => 'Amount/currency mismatch'];
         }
 
-        // Build a minimal order-like object the renewal helper can consume.
-        $renewalOrder = (object) [
-            'order_id'       => (string) ($subscription->order_id ?? ''),
-            'order_total'    => (float) $expectedAmount,
-            'currency_code'  => $expectedCurrency,
-            'transaction_id' => (string) ($resource['id'] ?? ''),
-            'paypal_sale_id' => (string) ($resource['id'] ?? ''),
-        ];
-
         // Counted first: a listener that fails part-way must not let a second delivery advance the
         // schedule again. The failure is logged with the sale so staff can check the subscription.
         $this->recordCountedSale($saleId);
+
+        // Every renewal PayPal bills gets its own paid order, so the shop can ship it and account for it.
+        $renewalOrder = null;
+        // Set when paying the new order already moved the schedule: moving it again would give a free cycle.
+        $advanced     = false;
+
+        try {
+            $renewalOrder = $this->createRenewalOrder === null
+                ? null
+                : ($this->createRenewalOrder)($subscription, $saleId, $saleAmount, $saleCurrency, $advanced);
+        } catch (\Throwable $e) {
+            Factory::getApplication()->getLogger()->error(
+                'PayPal renewal order not created: ' . $e->getMessage(),
+                ['category' => 'j2commerce.paypal', 'subscription' => $subscription->id ?? '', 'sale' => $saleId]
+            );
+        }
+
+        if ($renewalOrder === null) {
+            // The schedule still moves, since PayPal has billed. Staff can see the missing order in the log.
+            Factory::getApplication()->getLogger()->error(
+                'PayPal renewal billed but no renewal order was created; create it by hand',
+                ['category' => 'j2commerce.paypal', 'subscription' => $subscription->id ?? '', 'sale' => $saleId]
+            );
+
+            // Build a minimal order-like object the renewal helper can consume.
+            $renewalOrder = (object) [
+                'order_id'       => (string) ($subscription->order_id ?? ''),
+                'order_total'    => (float) $expectedAmount,
+                'currency_code'  => $expectedCurrency,
+                'transaction_id' => $saleId,
+                'paypal_sale_id' => $saleId,
+            ];
+        }
 
         try {
             Factory::getApplication()->getDispatcher()->dispatch(
@@ -588,7 +620,7 @@ final class PayPalWebhooks
                 new Event('onJ2CommerceSuccessRenewalPayment', [
                     'subscription'      => $subscription,
                     'order'             => $renewalOrder,
-                    'updateRenewalDate' => true,
+                    'updateRenewalDate' => !$advanced,
                 ])
             );
         } catch (\Throwable $e) {
@@ -601,6 +633,31 @@ final class PayPalWebhooks
         }
 
         return ['status' => 200, 'message' => 'Subscription #' . $subscription->id . ' renewal recorded'];
+    }
+
+    /**
+     * A sale PayPal billed whose notification never arrived, found in the subscription's transaction list:
+     * it is handled exactly like the notification would have been.
+     *
+     * @param array<string, mixed> $transaction one entry of GET /v1/billing/subscriptions/{id}/transactions
+     * @return array{status: int, message: string}
+     */
+    public function recordMissedSale(string $paypalSubId, array $transaction, Registry $params): array
+    {
+        $gross = (array) ($transaction['amount_with_breakdown']['gross_amount'] ?? []);
+
+        return $this->handleSubscriptionRenewalSuccess([
+            'resource' => [
+                'id'                   => (string) ($transaction['id'] ?? ''),
+                'state'                => strtolower((string) ($transaction['status'] ?? '')),
+                'billing_agreement_id' => $paypalSubId,
+                'create_time'          => (string) ($transaction['time'] ?? ''),
+                'amount'               => [
+                    'total'    => (string) ($gross['value'] ?? '0'),
+                    'currency' => (string) ($gross['currency_code'] ?? ''),
+                ],
+            ],
+        ], $params);
     }
 
     /** Has this sale already advanced a subscription's schedule through the renewal notification? */
